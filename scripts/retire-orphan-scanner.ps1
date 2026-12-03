@@ -45,6 +45,9 @@ function Wait-RetirementLine($serial, [string]$prefix, [int]$seconds) {
         try {
             $line = $serial.ReadLine().Trim()
             if ($line.StartsWith('SC-RETIRE-ERROR', [StringComparison]::Ordinal)) { throw $line }
+            if ($line.StartsWith("Unknown command 'SC-RETIRE-INFO'", [StringComparison]::Ordinal)) {
+                throw 'The installed scanner firmware does not support retirement. Upload a compatible sketch and retry. No erase command was sent.'
+            }
             if ($line.StartsWith($prefix, [StringComparison]::Ordinal)) { return $line }
         } catch [TimeoutException] { }
     }
@@ -72,6 +75,7 @@ $confirmation = Read-Host "Type RETIRE $OldDeviceId ERASE to continue"
 if ($confirmation -cne "RETIRE $OldDeviceId ERASE") { throw 'Retirement cancelled. No scanner changes made.' }
 Confirm-DeletedDevice
 
+Write-Output "Waiting for the scanner on $Port to report its retirement identity."
 $serial = New-Object IO.Ports.SerialPort $Port,115200,None,8,one
 $serial.ReadTimeout = 1000
 $serial.WriteTimeout = 10000
@@ -84,6 +88,9 @@ try {
         catch {
             if ($_.Exception.Message -notlike 'USB retirement response timed out*') { throw }
         }
+    }
+    if ($null -eq $info) {
+        throw "No retirement identity received on $Port. Check the COM port and firmware. No erase command was sent."
     }
     Confirm-RetirementIdentity $info $OldDeviceId $ExpectedPortalUrl $Port
     Confirm-DeletedDevice

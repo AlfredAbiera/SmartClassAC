@@ -55,7 +55,7 @@
 #include "template_upload.h"
 #include "template_install.h"
 
-const char* FIRMWARE_VERSION = "1.0.0";
+const char* FIRMWARE_VERSION = "1.0.1";
 
 // --- device config: must match the portal deployment -----------------------
 const char* ssid = "WiFi_Nang_Laroza";
@@ -100,7 +100,10 @@ unsigned long provisioningStarted = 0;
 uint8_t provisioningBuffer[EnrollmentAuth::KeySize + EnrollmentAuth::ChallengeSize];
 size_t provisioningLength = 0;
 
-bool isDevicePaired() { return deviceId[0] != '\0'; }
+bool retirementBlocked = false;
+String retirementDeviceId;
+
+bool isDevicePaired() { return !retirementBlocked && deviceId[0] != '\0'; }
 
 // --------------------------- LED task ----------------------------------------
 // HTTP calls block loop() for seconds at a time, so the LED is rendered by a
@@ -298,10 +301,13 @@ bool enrollmentJournalIsClear() {
 // --------------------------- identity & key ---------------------------------
 
 void loadDeviceId() {
-  if (!devicePrefs.begin("smartclass", true)) {
+  if (!devicePrefs.begin("smartclass", false)) {
+    retirementBlocked = true;
     Serial.println("Device storage unavailable.");
     return;
   }
+  retirementBlocked = devicePrefs.isKey("retireId");
+  retirementDeviceId = retirementBlocked ? devicePrefs.getString("retireId", "") : "";
   String stored = devicePrefs.getString("deviceId", "");
   devicePrefs.end();
   strncpy(deviceId, stored.c_str(), sizeof(deviceId) - 1);
@@ -1027,6 +1033,10 @@ void pollEnrollment() {
 // --------------------------- serial commands --------------------------------
 
 void pairWithCode(const String& arguments) {
+  if (retirementBlocked) {
+    Serial.println("Pairing blocked. Finish retirement or reboot after verified retirement.");
+    return;
+  }
   int space = arguments.indexOf(' ');
   if (space <= 0) {
     Serial.println("Usage: SC-PAIR <adminPin> <pairingCode>");
@@ -1090,7 +1100,70 @@ void printStatus() {
     Serial.println("sensor=NOT RESPONDING (check wiring/power)");
 }
 
+void retireOrphanDevice(const String& expectedId) {
+  String actualId = retirementBlocked ? retirementDeviceId : String(deviceId);
+  bool validId = expectedId.length() > 0 && expectedId.length() < sizeof(deviceId);
+  for (size_t i = 0; i < expectedId.length(); ++i)
+    if (expectedId[i] < '0' || expectedId[i] > '9') validId = false;
+  EnrollmentJournalStorage journal;
+  EnrollmentJournal::Record record{};
+  if (!validId || expectedId != actualId || provisioningKey ||
+      journal.read(record) != EnrollmentJournal::ReadStatus::Empty) {
+    Serial.println("SC-RETIRE-ERROR identity, provisioning, or write journal blocks retirement");
+    return;
+  }
+  if (!devicePrefs.begin("smartclass", false)) {
+    Serial.println("SC-RETIRE-ERROR storage unavailable");
+    return;
+  }
+  bool marked = devicePrefs.putString("retireId", expectedId) == expectedId.length() &&
+                devicePrefs.getString("retireId", "") == expectedId;
+  devicePrefs.end();
+  // Even an uncertain marker write blocks this boot.
+  retirementBlocked = true;
+  retirementDeviceId = expectedId;
+  ledSteady = LedSteady::Off;
+  if (!marked) {
+    Serial.println("SC-RETIRE-ERROR retirement marker could not be verified; restart and investigate");
+    return;
+  }
+  SensorTransport transport;
+  SensorClock clock;
+  EnrollmentSensor::CheckedSensor<SensorTransport, SensorClock> checked(transport, clock);
+  bool cleared = checked.clearAndVerifyEmpty() == EnrollmentSensor::Ok;
+  if (!cleared) {
+    Serial.println("SC-RETIRE-ERROR sensor clear or empty verification uncertain; marker retained");
+    return;
+  }
+  if (!devicePrefs.begin("smartclass", false)) {
+    Serial.println("SC-RETIRE-ERROR sensor empty but storage unavailable; marker retained");
+    return;
+  }
+  bool keyRemoved = !devicePrefs.isKey("enrollKey") || devicePrefs.remove("enrollKey");
+  keyRemoved = keyRemoved && !devicePrefs.isKey("enrollKey");
+  bool idRemoved = keyRemoved && (!devicePrefs.isKey("deviceId") || devicePrefs.remove("deviceId"));
+  idRemoved = idRemoved && !devicePrefs.isKey("deviceId");
+  bool done = idRemoved && devicePrefs.remove("retireId") && !devicePrefs.isKey("retireId");
+  devicePrefs.end();
+  if (!done) {
+    Serial.println("SC-RETIRE-ERROR sensor empty; identity removal incomplete; resume retirement");
+    return;
+  }
+  memset(deviceId, 0, sizeof(deviceId));
+  // Keep this boot locked; only a reboot may start pairing with fresh state.
+  Serial.printf("SC-RETIRE-OK 1 %s reboot-required\n", expectedId.c_str());
+}
+
 void handleSerialCommand(const String& line) {
+  if (line.equals("SC-RETIRE-INFO")) {
+    String id = retirementBlocked ? retirementDeviceId : String(deviceId);
+    Serial.printf("SC-RETIRE-INFO 1 %s %s\n", id.length() > 0 ? id.c_str() : "unpaired", baseUrl);
+    return;
+  }
+  if (line.startsWith("SC-RETIRE-ERASE ")) {
+    retireOrphanDevice(line.substring(16));
+    return;
+  }
   if (line.equals("SC-KEY-INFO")) {
     Serial.printf("SC-KEY-INFO 1 %s\n", isDevicePaired() ? deviceId : "unpaired");
     return;

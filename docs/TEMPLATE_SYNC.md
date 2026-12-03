@@ -195,9 +195,11 @@ Behavior and limits:
   ("Place finger", "Remove finger", "Place the same finger again"). Three
   quick blinks confirm success; the template uploads automatically.
 - A pending write journal resumes automatically and blocks new pairing, the
-  same as the main firmware. The device keeps the same key-protection rules:
-  repurposing a provisioned board requires the retirement procedure (or a
-  full flash erase for a board whose portal record was already deleted).
+  same as the main firmware. Registration firmware 1.0.1 supports USB
+  retirement after the old portal record is deleted. Upload that sketch
+  with the original portal URL configured and flash erase disabled so the
+  retirement tool can verify the saved ID and clear the sensor before removing
+  the key. Registration firmware 1.0.0 does not implement the retirement commands.
 - The classroom scanner firmware keeps its enrollment menu as a fallback;
   whichever device the portal selects as the enrollment scanner receives the
   operations.
