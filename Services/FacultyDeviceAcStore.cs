@@ -88,24 +88,22 @@ internal sealed class FacultyDeviceAcStore(IConfiguration configuration)
                 attendance.Parameters.Add("@date", MySqlDbType.Date).Value = schoolDate;
                 attendance.Parameters.Add("@time", MySqlDbType.Time).Value = schoolTime.ToTimeSpan();
 
-                long attendanceId, scheduleId, classroomId;
-                int extensionMinutes;
-                TimeOnly scheduleEnd;
+                (long AttendanceId, long ScheduleId, long ClassroomId, int ExtensionMinutes, TimeOnly ScheduleEnd)? activeClass;
                 await using (var reader = await attendance.ExecuteReaderAsync(cancellationToken))
                 {
-                    if (!await reader.ReadAsync(cancellationToken))
-                    {
-                        await transaction.RollbackAsync(cancellationToken);
-                        return FacultyClassExtensionResult.NoActiveClass;
-                    }
-
-                    attendanceId = reader.GetInt64(0);
-                    scheduleId = reader.GetInt64(1);
-                    classroomId = reader.GetInt64(2);
-                    extensionMinutes = reader.GetInt32(3);
-                    scheduleEnd = TimeOnly.FromTimeSpan(reader.GetTimeSpan(4));
+                    activeClass = await reader.ReadAsync(cancellationToken)
+                        ? (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2),
+                            reader.GetInt32(3), TimeOnly.FromTimeSpan(reader.GetTimeSpan(4)))
+                        : null;
                 }
 
+                if (activeClass is not { } currentClass)
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    return FacultyClassExtensionResult.NoActiveClass;
+                }
+
+                var (attendanceId, scheduleId, classroomId, extensionMinutes, scheduleEnd) = currentClass;
                 if (extensionMinutes != 0)
                 {
                     await transaction.RollbackAsync(cancellationToken);

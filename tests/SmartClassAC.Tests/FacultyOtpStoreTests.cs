@@ -984,6 +984,8 @@ public sealed class FacultyOtpStoreTests
             var date = new DateOnly(2026, 3, 1);
             var time = new TimeOnly(9, 30);
 
+            Assert.Equal(FacultyClassExtensionResult.NoActiveClass,
+                await extensions.ExtendAsync(device, token, secret, date, new TimeOnly(8, 59)));
             Assert.Equal(FacultyClassExtensionResult.ScheduleConflict,
                 await extensions.ExtendAsync(device, token, secret, date, time));
             await Execute(connection, "UPDATE class_schedules SET teacher_account_id = 2, classroom_id = 1 WHERE id = 2;");
