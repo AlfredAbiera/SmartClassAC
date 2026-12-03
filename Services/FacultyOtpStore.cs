@@ -85,10 +85,7 @@ internal sealed class FacultyOtpStore
             await invalidate.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        var identifier = employeeNumber
-            ? "EMP-" + long.Parse(value, System.Globalization.CultureInfo.InvariantCulture)
-                .ToString("D6", System.Globalization.CultureInfo.InvariantCulture)
-            : value;
+        var identifier = employeeNumber ? value.TrimStart('0') : value;
         var deviceAllowed = await IncrementLimitAsync(connection, transaction, true, device.Value,
             PhoneKey(secret, identifier), cancellationToken);
         if (!deviceAllowed)
@@ -99,20 +96,34 @@ internal sealed class FacultyOtpStore
         }
         long? teacherId = null;
         string? phone = null;
+        var ambiguous = false;
         await using (var teacher = connection.CreateCommand())
         {
             teacher.Transaction = transaction;
+            const string employeeMatch = """
+                employee_number REGEXP '^EMP-[0-9]{1,18}$'
+                AND TRIM(LEADING '0' FROM SUBSTRING(employee_number, 5)) = @identifier
+                """;
             teacher.CommandText = $"""
-                SELECT id, phone FROM user_accounts
-                WHERE {(employeeNumber ? "employee_number" : "phone")} = @identifier
-                    AND role = 'Teacher' AND is_active = TRUE AND phone_verified = TRUE FOR UPDATE;
+                SELECT id, phone, is_active, phone_verified FROM user_accounts
+                WHERE {(employeeNumber ? employeeMatch : "phone = @identifier")}
+                    AND role = 'Teacher' LIMIT 2 FOR UPDATE;
                 """;
             teacher.Parameters.Add("@identifier", MySqlDbType.VarChar).Value = identifier;
             await using var reader = await teacher.ExecuteReaderAsync(cancellationToken);
             if (await reader.ReadAsync(cancellationToken))
             {
-                teacherId = reader.GetInt64(0);
-                phone = reader.IsDBNull(1) ? null : reader.GetString(1);
+                if (reader.GetBoolean(2) && reader.GetBoolean(3))
+                {
+                    teacherId = reader.GetInt64(0);
+                    phone = reader.IsDBNull(1) ? null : reader.GetString(1);
+                }
+                if (await reader.ReadAsync(cancellationToken))
+                {
+                    ambiguous = true;
+                    teacherId = null;
+                    phone = null;
+                }
             }
         }
         // Both login methods share the verified phone's request budget.
@@ -128,7 +139,11 @@ internal sealed class FacultyOtpStore
         if (teacherId is null || !ValidPhone(phone))
         {
             await transaction.CommitAsync(cancellationToken);
-            _logger?.LogInformation("Faculty OTP not sent: no active teacher with a valid, verified mobile number matched the login.");
+            if (ambiguous)
+                _logger?.LogInformation("Faculty OTP not sent: multiple teacher records share the numeric employee number.");
+            else
+                _logger?.LogInformation("Faculty OTP not sent: no active teacher with a valid, verified mobile number matched the {LoginMethod} login.",
+                    employeeNumber ? "employee-number" : "mobile-number");
             return null;
         }
 

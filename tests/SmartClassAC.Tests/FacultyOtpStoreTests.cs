@@ -2349,6 +2349,24 @@ public sealed class FacultyOtpStoreTests
     }
 
     [MariaDbFact]
+    public async Task EmployeeNumberOtpAcceptsLegacyPaddingButRejectsAmbiguousMatches()
+    {
+        await WithDatabase(async (store, connection, secret) =>
+        {
+            await Execute(connection, "UPDATE user_accounts SET employee_number='EMP-1001' WHERE id=1;");
+            var legacy = Assert.IsType<FacultyOtpReservation>(
+                await store.ReserveAsync("1000000001", "001001", secret, employeeNumber: true));
+            Assert.Equal("09123456789", legacy.Phone);
+
+            await Execute(connection, """
+                INSERT INTO user_accounts (username, display_name, password_hash, role, employee_number, is_active)
+                VALUES ('duplicate', 'Second teacher', 'hash', 'Teacher', 'EMP-001001', FALSE);
+                """);
+            Assert.Null(await store.ReserveAsync("1000000001", "1001", secret, employeeNumber: true));
+        });
+    }
+
+    [MariaDbFact]
     public async Task EmployeeNumberCannotIssueOtpForIneligibleFaculty()
     {
         await WithDatabase(async (store, connection, secret) =>
