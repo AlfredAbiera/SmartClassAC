@@ -735,6 +735,7 @@ public interface IAuthService
     Task<IReadOnlyList<TeacherFingerprint>> GetTeacherFingerprintsAsync(long teacherId);
     Task<OperationResult> RenameTeacherFingerprintAsync(long teacherId, long slot, string currentFinger, string newFinger);
     Task<OperationResult> RequestFingerprintDeletionAsync(long teacherId, long slot, string fingerPosition, string deviceId);
+    Task<OperationResult> RequestDistributedFingerprintDeletionAsync(long teacherId, long slot, string fingerPosition);
     Task<OperationResult> CancelFingerprintDeletionAsync(long teacherId, long slot, string requestId);
     Task<IReadOnlyList<FingerprintEnrollmentPreparation>> GetFingerprintEnrollmentPreparationsAsync();
     Task<OperationResult> CancelFingerprintEnrollmentPreparationAsync(string id);

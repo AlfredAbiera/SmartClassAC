@@ -360,6 +360,10 @@ public sealed class DeviceFingerprintService
         {
             await _accounts.ReconcileAttendanceOutcomesAsync(schoolDate, schoolTime, cancellationToken);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch
         {
             // Still return best-effort status if reconciliation is unavailable.

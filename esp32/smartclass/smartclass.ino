@@ -34,6 +34,8 @@
 #include "replacement_write.h"
 #include "replacement_write_fence.h"
 #include "fingerprint_deletion.h"
+#include "template_upload.h"
+#include "template_install.h"
 #include "scan_display_name.h"
 #include "scan_result_notice.h"
 #include "faculty_otp.h"
@@ -62,12 +64,23 @@ struct EnrollmentSensorAdapter;
 #ifndef FINGERPRINT_DELETION_ENABLED
 #define FINGERPRINT_DELETION_ENABLED 0
 #endif
+#ifndef TEMPLATE_UPLOAD_ENABLED
+#define TEMPLATE_UPLOAD_ENABLED 1
+#endif
+#ifndef TEMPLATE_INSTALL_ENABLED
+#define TEMPLATE_INSTALL_ENABLED 1
+#endif
 
 // ---------------------------------------------------------------------------
 // Firmware version — bump on EVERY sketch change (semver: MAJOR.MINOR.PATCH).
 // Also print/show via Serial boot banner, LCD splash, and STATUS command.
 // Changelog:
 //
+//   1.6.72 2026-12-03  Play a short startup chime on the buzzer after boot.
+//   1.6.71 2026-12-03  Clear queued distributed-template removals from sensors.
+//   1.6.70 2026-12-02  Add background template distribution installs to scanners.
+//   1.6.69 2026-12-02  Enable post-enrollment template upload by default.
+//   1.6.68 2026-12-01  Add opt-in post-enrollment template upload for distribution.
 //   1.6.67 2026-11-23  Offer employee digits or mobile number for Faculty SMS OTP.
 //   1.6.66 2026-11-23  Add opt-in guarded individual fingerprint deletion.
 //   1.6.65 2026-11-08  Add admin-approved attendance SMS code entry.
@@ -90,7 +103,7 @@ struct EnrollmentSensorAdapter;
 //   1.6.48 2026-11-08  Authenticate Faculty login with server SMS OTP.
 //   1.6.47 2026-11-08  Remove boot SMS sending.
 // ---------------------------------------------------------------------------
-const char* FIRMWARE_VERSION = "1.6.67";
+const char* FIRMWARE_VERSION = "1.6.72";
 
 // USB Serial Monitor MUST match this baud (115200). Boxes/diamonds = wrong baud
 // or fingerprint TX wired to GPIO1/3 (USB UART) instead of FINGERPRINT_RX/TX.
@@ -217,6 +230,9 @@ bool fingerDownHandled = false;
 bool waitForEnrollmentFingerRemoval = false;
 unsigned long lastInventoryAttempt = 0;
 const unsigned long INVENTORY_INTERVAL_MS = 60000;
+unsigned long lastTemplateInstallAttempt = 0;
+// Lengthened after a failure or when distribution is off; reset on success.
+unsigned long templateInstallIntervalMs = 60000;
 
 unsigned long lastDHTReadTime = 0;
 const unsigned long dhtInterval = 3000;
@@ -1085,6 +1101,200 @@ struct FingerprintDeletionAdapter {
 };
 #endif
 
+#if TEMPLATE_UPLOAD_ENABLED
+struct TemplateUploadAdapter {
+  uint8_t key[EnrollmentAuth::KeySize] = {};
+  ~TemplateUploadAdapter() { mbedtls_platform_zeroize(key, sizeof(key)); }
+
+  bool getChallenge(uint8_t* challenge) {
+    if (!isDevicePaired() || !loadEnrollKey(key, sizeof(key))) return false;
+    String response;
+    int httpCode = -1;
+    String payload = String("{\"deviceId\":\"") + deviceId + "\"}";
+    if (!httpPostJson("/api/device/fingerprint/template/upload/challenge", payload, response, httpCode, false) ||
+        httpCode != 200) return false;
+    String text = extractJsonString(response, "challenge");
+    return EnrollmentRecovery::decodeHex(text.c_str(), text.length(), challenge, EnrollmentAuth::ChallengeSize);
+  }
+
+  bool makeNonce(char* nonce) {
+    return EnrollmentRecovery::makeClientNonce(fillHardwareRandom, nonce, EnrollmentRecovery::NonceHexLength + 1);
+  }
+
+  bool sign(const uint8_t* challenge, const uint8_t* body, size_t length, uint8_t* tag) {
+    return EnrollmentAuth::computeTag(key, sizeof(key), false, deviceId, "template_upload",
+        challenge, EnrollmentAuth::ChallengeSize, body, length, tag);
+  }
+
+  bool exchange(uint16_t slot, const char* encoded, const char* nonce,
+                const uint8_t* challenge, const uint8_t* tag, uint8_t* body, size_t bodySize,
+                size_t& bodyLength, uint8_t* responseTag) {
+    char challengeText[EnrollmentAuth::ChallengeSize * 2 + 1], tagText[EnrollmentAuth::TagSize * 2 + 1];
+    EnrollmentAuth::toHex(challenge, EnrollmentAuth::ChallengeSize, challengeText);
+    EnrollmentAuth::toHex(tag, EnrollmentAuth::TagSize, tagText);
+    String payload = String("{\"deviceId\":\"") + deviceId + "\",\"slot\":" + String(slot) +
+        ",\"template\":\"" + encoded + "\",\"challenge\":\"" + challengeText +
+        "\",\"clientNonce\":\"" + nonce + "\",\"tag\":\"" + tagText + "\"}";
+    String response;
+    int httpCode = -1;
+    if (!httpPostJson("/api/device/fingerprint/template/upload", payload, response, httpCode, false) ||
+        httpCode != 200) return false;
+    String escapedBody = extractJsonString(response, "body");
+    String tagHex = extractJsonString(response, "tag");
+    return EnrollmentRecovery::decodeJsonBody(escapedBody.c_str(), escapedBody.length(),
+               reinterpret_cast<char*>(body), bodySize, bodyLength) &&
+           EnrollmentRecovery::decodeHex(tagHex.c_str(), tagHex.length(), responseTag, EnrollmentAuth::TagSize);
+  }
+
+  bool verify(const uint8_t* challenge, const uint8_t* body, size_t length, const uint8_t* tag) {
+    return EnrollmentAuth::verifyTag(key, sizeof(key), true, deviceId, "template_upload",
+        challenge, EnrollmentAuth::ChallengeSize, body, length, tag, EnrollmentAuth::TagSize);
+  }
+};
+
+// Best-effort: the enrollment is already finished server-side. A failed
+// upload only delays distribution; the server accepts a retry from this
+// scanner after the next enrollment or a future manual trigger.
+void uploadEnrolledTemplate(uint16_t slot) {
+  static TemplateUpload::Workspace workspace;
+  EnrollmentSerialTransport transport;
+  EnrollmentClock clock;
+  EnrollmentSensor::CheckedSensor<EnrollmentSerialTransport, EnrollmentClock> sensor(transport, clock);
+  TemplateUploadAdapter adapter;
+  switch (TemplateUpload::runOnce(sensor, adapter, slot, workspace)) {
+    case TemplateUpload::Result::Uploaded:
+      Serial.printf("Template for slot %u uploaded for distribution.\n", static_cast<unsigned>(slot));
+      return;
+    case TemplateUpload::Result::SensorFailure:
+      Serial.println("Template upload skipped: sensor template read failed."); return;
+    case TemplateUpload::Result::EncodeFailure:
+      Serial.println("Template upload skipped: template encoding failed."); return;
+    case TemplateUpload::Result::AuthFailure:
+      Serial.println("Template upload skipped: challenge or key unavailable."); return;
+    case TemplateUpload::Result::ServerFailure:
+      Serial.println("Template upload failed: server rejected or unreachable."); return;
+    case TemplateUpload::Result::VerifyFailure:
+      Serial.println("Template upload unverified: receipt missing or invalid."); return;
+  }
+}
+#endif
+
+#if TEMPLATE_INSTALL_ENABLED
+struct TemplateInstallAdapter {
+  uint8_t key[EnrollmentAuth::KeySize] = {};
+  bool disabled = false;
+  ~TemplateInstallAdapter() { mbedtls_platform_zeroize(key, sizeof(key)); }
+
+  bool getChallenge(const char* action, uint8_t* challenge) {
+    if (!isDevicePaired() || !loadEnrollKey(key, sizeof(key))) return false;
+    String response;
+    int httpCode = -1;
+    String route = String("/api/device/fingerprint/template/") + action + "/challenge";
+    String payload = String("{\"deviceId\":\"") + deviceId + "\"}";
+    if (!httpPostJson(route, payload, response, httpCode, false) || httpCode != 200) {
+      disabled = disabled || httpCode == 503;
+      return false;
+    }
+    String text = extractJsonString(response, "challenge");
+    return EnrollmentRecovery::decodeHex(text.c_str(), text.length(), challenge, EnrollmentAuth::ChallengeSize);
+  }
+
+  bool makeNonce(char* nonce) {
+    return EnrollmentRecovery::makeClientNonce(fillHardwareRandom, nonce, EnrollmentRecovery::NonceHexLength + 1);
+  }
+
+  bool sign(const char* action, const uint8_t* challenge, const uint8_t* body, size_t length, uint8_t* tag) {
+    String purpose = String("template_") + action;
+    return EnrollmentAuth::computeTag(key, sizeof(key), false, deviceId, purpose.c_str(),
+        challenge, EnrollmentAuth::ChallengeSize, body, length, tag);
+  }
+
+  bool exchange(const char* action, const char* templateId, uint16_t slot, const char* nonce,
+                const uint8_t* challenge, const uint8_t* tag, uint8_t* body, size_t bodySize,
+                size_t& bodyLength, uint8_t* responseTag) {
+    char challengeText[EnrollmentAuth::ChallengeSize * 2 + 1], tagText[EnrollmentAuth::TagSize * 2 + 1];
+    EnrollmentAuth::toHex(challenge, EnrollmentAuth::ChallengeSize, challengeText);
+    EnrollmentAuth::toHex(tag, EnrollmentAuth::TagSize, tagText);
+    String payload = String("{\"deviceId\":\"") + deviceId + "\"";
+    if (templateId != nullptr)
+      payload += String(",\"templateId\":") + templateId + ",\"slot\":" + String(slot);
+    payload += String(",\"challenge\":\"") + challengeText + "\",\"clientNonce\":\"" + nonce +
+        "\",\"tag\":\"" + tagText + "\"}";
+    String response;
+    int httpCode = -1;
+    String route = String("/api/device/fingerprint/template/") + action;
+    if (!httpPostJson(route, payload, response, httpCode, false) || httpCode != 200) {
+      disabled = disabled || httpCode == 503;
+      return false;
+    }
+    String escapedBody = extractJsonString(response, "body");
+    String tagHex = extractJsonString(response, "tag");
+    return EnrollmentRecovery::decodeJsonBody(escapedBody.c_str(), escapedBody.length(),
+               reinterpret_cast<char*>(body), bodySize, bodyLength) &&
+           EnrollmentRecovery::decodeHex(tagHex.c_str(), tagHex.length(), responseTag, EnrollmentAuth::TagSize);
+  }
+
+  bool verify(const char* action, const uint8_t* challenge, const uint8_t* body, size_t length, const uint8_t* tag) {
+    String purpose = String("template_") + action;
+    return EnrollmentAuth::verifyTag(key, sizeof(key), true, deviceId, purpose.c_str(),
+        challenge, EnrollmentAuth::ChallengeSize, body, length, tag, EnrollmentAuth::TagSize);
+  }
+};
+
+// Installs up to three pending distributed templates per cycle, adjusting the
+// retry interval: distribution disabled backs off hard, transient failures
+// moderately, and success or an empty queue returns to the base cadence.
+void runTemplateInstallCycle() {
+  if (!enrollmentJournalIsClear()) return;
+  static TemplateInstall::Workspace workspace;
+  for (int pass = 0; pass < 3; ++pass) {
+    EnrollmentSerialTransport transport;
+    EnrollmentClock clock;
+    EnrollmentSensor::CheckedSensor<EnrollmentSerialTransport, EnrollmentClock> sensor(transport, clock);
+    TemplateInstallAdapter adapter;
+    TemplateInstall::Pending installed{};
+    switch (TemplateInstall::runOnce(sensor, adapter, workspace, &installed)) {
+      case TemplateInstall::Result::Installed:
+        Serial.printf("Template install: slot %u stored and confirmed (template %s).\n",
+                      static_cast<unsigned>(installed.slot), installed.templateId);
+        templateInstallIntervalMs = 60000;
+        continue;
+      case TemplateInstall::Result::Removed:
+        Serial.printf("Template removal: slot %u cleared and confirmed.\n",
+                      static_cast<unsigned>(installed.slot));
+        templateInstallIntervalMs = 60000;
+        continue;
+      case TemplateInstall::Result::NothingPending:
+        templateInstallIntervalMs = 60000;
+        return;
+      case TemplateInstall::Result::Disabled:
+        templateInstallIntervalMs = 600000;
+        return;
+      case TemplateInstall::Result::SensorFailure:
+        Serial.println("Template install failed at the sensor; will retry.");
+        templateInstallIntervalMs = 180000;
+        return;
+      case TemplateInstall::Result::DecodeFailure:
+        Serial.println("Template install response malformed; will retry.");
+        templateInstallIntervalMs = 180000;
+        return;
+      case TemplateInstall::Result::AuthFailure:
+        Serial.println("Template install skipped: challenge or key unavailable.");
+        templateInstallIntervalMs = 180000;
+        return;
+      case TemplateInstall::Result::ServerFailure:
+        Serial.println("Template install request failed; will retry.");
+        templateInstallIntervalMs = 180000;
+        return;
+      case TemplateInstall::Result::VerifyFailure:
+        Serial.println("Template install response unverified; will retry.");
+        templateInstallIntervalMs = 180000;
+        return;
+    }
+  }
+}
+#endif
+
 struct ReplacementAttemptAdapter : ReplacementIntentAdapter {
   const char* challengePath;
   const char* path;
@@ -1566,6 +1776,12 @@ EnrollmentNotice::Message runEnrollmentFromServer() {
   EnrollmentStep::Result result = runEnrollmentOnce(intended);
   Serial.printf("Enrollment pass outcome=%u decision=%u\n",
                 static_cast<unsigned>(result.outcome), static_cast<unsigned>(result.decision));
+#if TEMPLATE_UPLOAD_ENABLED
+  // Only a freshly confirmed write uploads; resumed recoveries keep their
+  // original upload (or lack of one) until re-enrollment.
+  if (result.outcome == EnrollmentStep::Outcome::Written)
+    uploadEnrolledTemplate(intended.slot);
+#endif
   return EnrollmentNotice::forResult(result);
 }
 #endif
@@ -1822,7 +2038,18 @@ void setup() {
   printSensorStatus();
   Serial.println("Default mode: SCANNING (place finger anytime to log via API).");
   Serial.println("Serial commands: ENROLL | DELETEALL | STATUS | HEALTH | GSM | HELP");
+  playStartupChime();
   enterScanningMode();
+}
+
+// Short rising two-tone chime confirming the device booted and reached
+// scanning mode; audible feedback only, no functional significance.
+void playStartupChime() {
+  tone(BUZZER_PIN, 1047, 120);  // C6
+  delay(150);
+  tone(BUZZER_PIN, 1568, 180);  // G6
+  delay(200);
+  noTone(BUZZER_PIN);
 }
 
 void loop() {
@@ -1896,6 +2123,14 @@ void loop() {
         !waitForEnrollmentFingerRemoval && millis() - lastInventoryAttempt >= INVENTORY_INTERVAL_MS) {
       lastInventoryAttempt = millis();
       reportSensorInventory();
+    }
+#endif
+#if ENROLLMENT_WRITES_ENABLED && TEMPLATE_INSTALL_ENABLED
+    if (WiFi.status() == WL_CONNECTED && serverOnline && isDevicePaired() &&
+        !waitForEnrollmentFingerRemoval &&
+        millis() - lastTemplateInstallAttempt >= templateInstallIntervalMs) {
+      lastTemplateInstallAttempt = millis();
+      runTemplateInstallCycle();
     }
 #endif
     if (currentMillis - lastTimeDisplayUpdate >= timeDisplayInterval) {

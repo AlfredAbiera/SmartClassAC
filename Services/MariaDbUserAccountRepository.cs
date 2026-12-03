@@ -1688,6 +1688,49 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
         }
     }
 
+    private const string ClassroomHandoverCondition = @"
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM class_schedules preceding
+                      INNER JOIN semesters preceding_semester
+                          ON preceding_semester.id = preceding.semester_id AND preceding_semester.is_active = TRUE
+                      INNER JOIN teacher_semesters preceding_enrollment
+                          ON preceding_enrollment.semester_id = preceding.semester_id
+                         AND preceding_enrollment.teacher_account_id = preceding.teacher_account_id
+                      LEFT JOIN attendance_logs preceding_attendance
+                          ON preceding_attendance.class_schedule_id = preceding.id
+                      WHERE preceding.classroom_id = schedule.classroom_id
+                        AND preceding.id <> schedule.id
+                        AND TIMESTAMP(preceding.schedule_date, preceding.start_time) <
+                            TIMESTAMP(schedule.schedule_date, schedule.start_time)
+                        AND TIMESTAMP(@schoolDate, @schoolTime) >= TIMESTAMP(preceding.schedule_date, preceding.start_time)
+                        AND TIMESTAMP(@schoolDate, @schoolTime) <
+                            DATE_ADD(TIMESTAMP(preceding.schedule_date, preceding.end_time),
+                                INTERVAL COALESCE(preceding_attendance.class_extension_minutes, 0) MINUTE)
+                        AND preceding.schedule_date BETWEEN preceding_semester.start_date AND preceding_semester.end_date
+                        AND (COALESCE(preceding.original_teacher_account_id, preceding.teacher_account_id) = preceding.teacher_account_id
+                             OR preceding.substitution_verified = TRUE)
+                        AND NOT EXISTS (
+                            SELECT 1 FROM class_schedules preceding_replacement
+                            WHERE preceding_replacement.replaces_schedule_id = preceding.id
+                        )
+                  )";
+
+    internal static async Task<bool> IsClassroomHandoverAllowedAsync(
+        MySqlConnection connection, MySqlTransaction transaction, long scheduleId,
+        DateOnly schoolDate, TimeOnly schoolTime, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $@"
+            SELECT 1 FROM class_schedules schedule
+            WHERE schedule.id = @scheduleId {ClassroomHandoverCondition};";
+        command.Parameters.Add("@scheduleId", MySqlDbType.Int64).Value = scheduleId;
+        command.Parameters.Add("@schoolDate", MySqlDbType.Date).Value = schoolDate;
+        command.Parameters.Add("@schoolTime", MySqlDbType.Time).Value = schoolTime;
+        return await command.ExecuteScalarAsync(cancellationToken) is not null;
+    }
+
     internal async Task<OperationResult> StartClassInTransactionAsync(
         MySqlConnection connection, MySqlTransaction transaction, long teacherAccountId, long scheduleId,
         DateOnly schoolDate, TimeOnly schoolTime, string verificationMethod, bool approvedAttendanceOtp,
@@ -1696,7 +1739,7 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
             var lateGraceSeconds = Math.Max(0, _schoolTime.LateGraceMinutes) * 60;
             await using var start = connection.CreateCommand();
             start.Transaction = transaction;
-            start.CommandText = @"
+            start.CommandText = $@"
                 INSERT INTO attendance_logs (class_schedule_id, teacher_account_id, classroom_id, verification_method, outcome, time_in_utc)
                 SELECT schedule.id, schedule.teacher_account_id, schedule.classroom_id, @verificationMethod,
                        CASE
@@ -1723,6 +1766,7 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
                                             SELECT 1 FROM class_schedules replacement
                                             WHERE replacement.replaces_schedule_id = schedule.id
                                     )
+                                    {ClassroomHandoverCondition}
                                     AND NOT EXISTS (
                                             SELECT 1
                                             FROM attendance_logs active
@@ -1744,7 +1788,7 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
             start.Parameters.Add("@recordedAt", MySqlDbType.DateTime).Value = SchoolNow();
             if (await start.ExecuteNonQueryAsync(cancellationToken) != 1)
             {
-                return OperationResult.Failure("Choose one of your schedules for today that has not already started.");
+                return OperationResult.Failure("Cannot start attendance. Check your schedule or wait for the preceding classroom schedule to end.");
             }
 
             await using var lookup = connection.CreateCommand();
@@ -4374,7 +4418,7 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
             // Caller only reaches here when the teacher has no open session (logout already recorded).
             await using var eligible = connection.CreateCommand();
             eligible.Transaction = transaction;
-            eligible.CommandText = @"
+            eligible.CommandText = $@"
                 SELECT c.ac_status
                 FROM class_schedules schedule
                 INNER JOIN semesters semester ON semester.id = schedule.semester_id AND semester.is_active = TRUE
@@ -4394,6 +4438,7 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
                         SELECT 1 FROM class_schedules replacement
                         WHERE replacement.replaces_schedule_id = schedule.id
                   )
+                  {ClassroomHandoverCondition}
                   AND EXISTS (
                         SELECT 1
                         FROM attendance_logs prior

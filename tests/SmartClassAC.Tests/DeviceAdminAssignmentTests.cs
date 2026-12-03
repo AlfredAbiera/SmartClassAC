@@ -23,6 +23,17 @@ public sealed class DeviceAdminAssignmentTests
     }
 
     [Fact]
+    public async Task Status_PropagatesCancellationDuringReconciliation()
+    {
+        var (service, repository) = Create();
+        using var cancellation = new CancellationTokenSource();
+        repository.CancelReconciliation = cancellation;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => service.GetStatusAsync("1000000001", cancellation.Token));
+    }
+
+    [Fact]
     public async Task ListRooms_RejectsWrongPin_AndLocksOutAfterRepeatedFailures()
     {
         var (service, _) = Create();
@@ -148,6 +159,7 @@ public class AdminAssignRepositoryProxy : DispatchProxy
     public UpdateBiometricDeviceRequest? Updated { get; private set; }
     public string? PairedCode { get; private set; }
     public int EnrollmentCalls { get; private set; }
+    public CancellationTokenSource? CancelReconciliation { get; set; }
 
     private static readonly BiometricDeviceEntry Device1 = new(1, 1, "Room 1", "1000000001", "Device 1", true, 22, 30, true, true);
     private static readonly BiometricDeviceEntry Device2 = new(2, 2, "Room 2", "1000000002", "Device 2", true, 22, 30, true, true);
@@ -157,6 +169,7 @@ public class AdminAssignRepositoryProxy : DispatchProxy
         return targetMethod?.Name switch
         {
             nameof(IUserAccountRepository.FindBiometricDeviceByIdAsync) => Task.FromResult<BiometricDeviceEntry?>(Device1),
+            nameof(IUserAccountRepository.ReconcileAttendanceOutcomesAsync) when CancelReconciliation is not null => CancelStatusReconciliation(),
             nameof(IUserAccountRepository.GetAdminDevicePinHashesAsync) => Task.FromResult<IReadOnlyList<string>>(new[] { PinHash }),
             nameof(IUserAccountRepository.GetBiometricDevicesAsync) => Task.FromResult<IReadOnlyList<BiometricDeviceEntry>>(new[] { Device1, Device2 }),
             nameof(IUserAccountRepository.GetClassroomsAsync) => Task.FromResult<IReadOnlyList<ClassroomEntry>>(new[]
@@ -170,6 +183,12 @@ public class AdminAssignRepositoryProxy : DispatchProxy
             nameof(IUserAccountRepository.EnrollFingerprintByPinAsync) => Enroll(),
             _ => throw new NotSupportedException($"Unexpected repository call: {targetMethod?.Name}")
         };
+    }
+
+    private Task<int> CancelStatusReconciliation()
+    {
+        CancelReconciliation!.Cancel();
+        return Task.FromCanceled<int>(CancelReconciliation.Token);
     }
 
     private Task<DeviceFingerprintEnrollResult> Enroll()

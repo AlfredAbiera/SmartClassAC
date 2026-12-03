@@ -895,6 +895,14 @@ public sealed class AuthService : IAuthService
         return await new FingerprintDeletionService(_configuration).RequestAsync(_currentUser!.Id, teacherId, slot, fingerPosition, deviceId);
     }
 
+    public async Task<OperationResult> RequestDistributedFingerprintDeletionAsync(long teacherId, long slot, string fingerPosition)
+    {
+        var authorization = RequireAdmin();
+        if (authorization is not null) return authorization;
+        if (_configuration is null) throw new InvalidOperationException("Fingerprint deletion configuration is unavailable.");
+        return await new FingerprintTemplateSyncService(_configuration).RequestDistributedDeletionAsync(_currentUser!.Id, teacherId, slot, fingerPosition);
+    }
+
     public async Task<OperationResult> CancelFingerprintDeletionAsync(long teacherId, long slot, string requestId)
     {
         var authorization = RequireAdmin();

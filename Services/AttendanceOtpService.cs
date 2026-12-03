@@ -188,6 +188,9 @@ internal sealed class AttendanceOtpService(
         if (now < start.AddMinutes(-15) || now >= end || candidate.IsOpen ||
             candidate.AttendanceId is not null && (candidate.Verification == "System" || candidate.Outcome == "Absent"))
             return null;
+        if (!await MariaDbUserAccountRepository.IsClassroomHandoverAllowedAsync(connection, transaction,
+            candidate.ScheduleId, DateOnly.FromDateTime(now), TimeOnly.FromDateTime(now), cancellationToken))
+            return null;
         await using var active = connection.CreateCommand();
         active.Transaction = transaction;
         active.CommandText = "SELECT id FROM attendance_logs WHERE teacher_account_id=@teacher AND time_out_utc IS NULL LIMIT 1 FOR UPDATE;";

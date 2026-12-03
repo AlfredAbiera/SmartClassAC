@@ -81,7 +81,27 @@
                                     <td><div class="table-person"><span class="table-avatar">@Initials(teacher.DisplayName)</span><div><strong>@teacher.DisplayName</strong></div></div></td>
                                     <td>@(teacher.EmployeeNumber ?? "—")</td>
                                     <td>@(teacher.Phone ?? "—") @if (!teacher.PhoneVerified) { <small>Unverified</small> }</td>
-                                    <td><span class='status-badge @(teacher.FingerprintTemplateCount > 0 ? "active" : "neutral")'>@teacher.FingerprintTemplateCount / 2</span></td>
+                                    <td>
+                                        <div class="fingerprint-cell">
+                                            <span class='status-badge @(teacher.FingerprintTemplateCount > 0 ? "active" : "neutral")'>@teacher.FingerprintTemplateCount / 2</span>
+                                            @if (pendingRemovalTeachers.Contains(teacher.Id))
+                                            {
+                                                <span class="enroll-state-badge deleting"
+                                                      title="A fingerprint deletion is in progress; scanners are clearing the slot. It is released when all confirm.">
+                                                    <span class="sc-spinner" aria-hidden="true"></span>Deleting…
+                                                </span>
+                                            }
+                                            else if (EnrollmentStateFor(teacher.Id) is { } enrollState)
+                                            {
+                                                var enrollTone = enrollState == "Write unresolved" ? "unresolved" : enrollState == "Consent active" ? "consent" : "pending";
+                                                var enrollIcon = enrollState == "Write unresolved" ? "fa-triangle-exclamation" : enrollState == "Consent active" ? "fa-circle-check" : "fa-hourglass-half";
+                                                <span class='enroll-state-badge @enrollTone'
+                                                      title="@(enrollState == "Write unresolved" ? "A fingerprint write is unresolved; keep the slot blocked and investigate." : enrollState == "Consent active" ? "Enrollment consent is active; the scanner can capture now (up to 5 minutes)." : "An enrollment preparation is awaiting admin consent.")">
+                                                    <i class="fas @enrollIcon" aria-hidden="true"></i>@enrollState
+                                                </span>
+                                            }
+                                        </div>
+                                    </td>
                                     <td><span class='status-badge @(teacher.IsActive ? "active" : "neutral")'>@(teacher.IsActive ? "Active" : "Inactive")</span></td>
                                     <td>@ScheduleTodayFor(teacher.Id)</td>
                                     <td class="table-actions">
@@ -867,6 +887,13 @@
 
 @if (fingerprintTeacher is not null)
 {
+    var teacherPreparations = enrollmentPreparations.Where(item => item.TeacherId == fingerprintTeacher.Id).ToList();
+    var selected = teacherPreparations.FirstOrDefault(item => item.Id == authorizationPreparationId && !item.HasUnresolvedWrite && !item.HasActiveAuthorization);
+    var enrollmentStep = selected is not null ? 3 : teacherPreparations.Count > 0 && (!viewEnrollmentForm || teacherFingerprints.Count >= 2) ? 2 : 1;
+    var showEnrollmentFlow = preparationsLoaded && (teacherPreparations.Count > 0 || (teacherFingerprints.Count < 2 && viewEnrollmentForm));
+    var scannerEnrollmentInProgress = enrollmentProgress is { } progress
+        && (DateTime.UtcNow - progress.UpdatedUtc) < TimeSpan.FromMinutes(10)
+        && (LiveProgressTone(progress.Stage) == "active" || progress.Stage == "held");
     <div class="modal-backdrop">
         <section class="dialog-card form-dialog fingerprint-dialog" role="dialog" aria-modal="true" aria-labelledby="fingerprint-dialog-title">
             <header class="fingerprint-header">
@@ -877,10 +904,10 @@
                     <span class="fingerprint-scanner">Enrollment scanner: <strong>@(biometricDevices.FirstOrDefault(device => device.IsEnrollmentScanner)?.DisplayName ?? "Not selected")</strong> · Change under Devices</span>
                 </div>
             </header>
-            @if (!string.IsNullOrEmpty(message)) { <p class="fingerprint-feedback" role="status">@message</p> }
+            @if (!showEnrollmentFlow && !scannerEnrollmentInProgress)
+            {
             <div class="fingerprint-section">
                 <div class="fingerprint-section-heading"><h3>Enrolled fingerprints</h3><span class="fingerprint-count">@teacherFingerprints.Count / 2</span></div>
-                <p class="fingerprint-hint">Edit label corrects the named finger only. Rescan / replace captures a new fingerprint in the same occupied slot, including when both slots are filled. Server mappings may differ from the sensor.</p>
                 @if (teacherFingerprints.Count == 0) { <div class="fingerprint-empty">No fingerprints enrolled.</div> }
                 @foreach (var fingerprint in teacherFingerprints)
                 {
@@ -894,37 +921,44 @@
                             @if (fingerprint.DeletionState is not null) { <span class="status-badge pending">Deletion: @fingerprint.DeletionState</span> }
                         </div>
                         <div class="fingerprint-actions">
-                            <button type="button" class="secondary-button" disabled="@(preparingEnrollment || fingerprint.IsBlocked)"
-                                    title="@(fingerprint.IsBlocked ? "Resolve the blocked slot before editing its label." : "Correct the named finger without changing the sensor fingerprint.")"
-                                    @onclick="() => SelectFingerprintLabel(fingerprint)">Edit label</button>
-                            <button type="button" class="secondary-button" disabled="@(preparingEnrollment || replacementUnavailableReason is not null)"
-                                    title="@(replacementUnavailableReason ?? "Capture a new fingerprint in this same slot.")"
-                                    @onclick="() => SelectReplacement(fingerprint, replacementScanner)">Rescan / replace</button>
+                            <button type="button" class="table-action" disabled="@(preparingEnrollment || fingerprint.IsBlocked)"
+                                    title="@(fingerprint.IsBlocked ? "Resolve the blocked slot before editing its label." : "Edit label — correct the named finger without changing the sensor fingerprint.")"
+                                    aria-label="Edit label"
+                                    @onclick="() => SelectFingerprintLabel(fingerprint)"><i class="fas fa-pen"></i></button>
+                            <button type="button" class="table-action" disabled="@(preparingEnrollment || replacementUnavailableReason is not null)"
+                                    title="@(replacementUnavailableReason ?? "Rescan / replace — capture a new fingerprint in this same slot.")"
+                                    aria-label="Rescan or replace"
+                                    @onclick="() => SelectReplacement(fingerprint, replacementScanner)"><i class="fas fa-arrows-rotate"></i></button>
                             @if (fingerprint.DeletionState == "Pending")
                             {
-                                <button type="button" class="secondary-button" disabled="@preparingEnrollment" @onclick="() => CancelFingerprintDeletion(fingerprint)">Cancel deletion</button>
+                                <button type="button" class="table-action" disabled="@preparingEnrollment"
+                                        title="Cancel the pending guarded deletion." aria-label="Cancel deletion"
+                                        @onclick="() => CancelFingerprintDeletion(fingerprint)"><i class="fas fa-rotate-left"></i></button>
                             }
                             else if (!fingerprint.IsBlocked && fingerprint.DeviceId is not null &&
                                      Configuration.GetValue<bool>("EnrollmentSecurity:EnableFingerprintDeletion"))
                             {
-                                <button type="button" class="danger-outline-button" disabled="@preparingEnrollment" @onclick="() => SelectFingerprintDeletion(fingerprint)">Delete</button>
+                                <button type="button" class="table-action danger" disabled="@preparingEnrollment"
+                                        title="Delete — guarded deletion on the bound scanner only." aria-label="Delete"
+                                        @onclick="() => SelectFingerprintDeletion(fingerprint)"><i class="fas fa-trash"></i></button>
+                            }
+                            @if (fingerprint.DeletionState is null && !fingerprint.IsBlocked &&
+                                 Configuration.GetValue<bool>("EnrollmentSecurity:EnableTemplateDistribution"))
+                            {
+                                <button type="button" class="table-action danger" disabled="@preparingEnrollment"
+                                        title="Delete everywhere — remove the mapping now and queue every scanner to clear the slot; the slot is released after all confirm."
+                                        aria-label="Delete everywhere"
+                                        @onclick="() => SelectDistributedDeletion(fingerprint)"><i class="fas fa-trash-can"></i></button>
                             }
                         </div>
                     </div>
-                    @if (replacementUnavailableReason is not null)
-                    {
-                        <p class="fingerprint-hint" role="status">Slot @fingerprint.Slot: @replacementUnavailableReason</p>
-                    }
                 }
                 @if (!FingerprintReplacementAvailability.IsEnabled(Configuration))
                 {
                     <p class="fingerprint-hint">Same-slot replacement requires EnableSameSlotReplacement, EnableReplacementOperationApi, EnableReplacementGuardReserveApi, EnableReplacementWriteClaimApi and EnableReplacementFinishApi under EnrollmentSecurity. See the README fingerprint replacement setup; do not bypass these safeguards or overwrite a slot using normal enrollment.</p>
                 }
-                @if (!Configuration.GetValue<bool>("EnrollmentSecurity:EnableFingerprintDeletion"))
-                {
-                    <p class="fingerprint-hint">Individual sensor deletion is disabled. See the fingerprint deletion setup in the README.</p>
-                }
             </div>
+            }
             @if (fingerprintDeletionSelection is { } deletionSelection)
             {
                 <div class="fingerprint-confirm fingerprint-warning">
@@ -934,7 +968,20 @@
                     <label class="fingerprint-check"><input type="checkbox" @bind="fingerprintDeletionConfirmed" /><span>I confirm this teacher, finger, scanner and slot.</span></label>
                     <div class="fingerprint-actions">
                         <button type="button" class="secondary-button" disabled="@preparingEnrollment" @onclick="() => fingerprintDeletionSelection = null">Cancel</button>
-                        <button type="button" class="danger-button" disabled="@(!fingerprintDeletionConfirmed || preparingEnrollment)" @onclick="RequestFingerprintDeletion">Request deletion</button>
+                        <button type="button" class="danger-button" disabled="@(!fingerprintDeletionConfirmed || preparingEnrollment)" @onclick="RequestFingerprintDeletion">@if (preparingEnrollment) {<span class="sc-spinner" aria-hidden="true"></span>}Request deletion</button>
+                    </div>
+                </div>
+            }
+            @if (distributedDeletionSelection is { } everywhereSelection)
+            {
+                <div class="fingerprint-confirm fingerprint-warning">
+                    <h3>Delete this fingerprint everywhere?</h3>
+                    <p><strong>@fingerprintTeacher.DisplayName · @everywhereSelection.FingerPosition · slot @everywhereSelection.Slot</strong></p>
+                    <p>Attendance matching stops immediately and every scanner holding this template is queued to clear the sensor slot in the background. The slot number is released for new enrollments only after all scanners confirm; offline scanners delay the release until they reconnect.</p>
+                    <label class="fingerprint-check"><input type="checkbox" @bind="distributedDeletionConfirmed" /><span>I confirm this teacher, finger and slot.</span></label>
+                    <div class="fingerprint-actions">
+                        <button type="button" class="secondary-button" disabled="@preparingEnrollment" @onclick="() => distributedDeletionSelection = null">Cancel</button>
+                        <button type="button" class="danger-button" disabled="@(!distributedDeletionConfirmed || preparingEnrollment)" @onclick="RequestDistributedDeletion">@if (preparingEnrollment) {<span class="sc-spinner" aria-hidden="true"></span>}Delete everywhere</button>
                     </div>
                 </div>
             }
@@ -951,7 +998,7 @@
                     </label>
                     <div class="fingerprint-actions">
                         <button type="button" class="secondary-button" disabled="@preparingEnrollment" @onclick="() => fingerprintLabelSelection = null">Cancel</button>
-                        <button type="button" class="primary-button" disabled="@preparingEnrollment" @onclick="SaveFingerprintLabel">Save label</button>
+                        <button type="button" class="primary-button" disabled="@preparingEnrollment" @onclick="SaveFingerprintLabel">@if (preparingEnrollment) {<span class="sc-spinner" aria-hidden="true"></span>}Save label</button>
                     </div>
                 </div>
             }
@@ -962,34 +1009,43 @@
                     <p><strong>@fingerprintTeacher.DisplayName · @replacement.FingerPosition · @scanner.DisplayName · slot @replacement.Slot</strong></p>
                     <p>Attendance is blocked and the existing fingerprint is overwritten. If interrupted, the slot may stay blocked; there is no automatic recovery.</p>
                     <label class="fingerprint-check"><input type="checkbox" @bind="replacementConfirmed" /><span>I confirm these details.</span></label>
-                    <div class="fingerprint-actions"><button type="button" class="danger-button" disabled="@(!replacementConfirmed || preparingEnrollment)" @onclick="PrepareReplacement">Prepare replacement</button></div>
+                    <div class="fingerprint-actions"><button type="button" class="danger-button" disabled="@(!replacementConfirmed || preparingEnrollment)" @onclick="PrepareReplacement">@if (preparingEnrollment) {<span class="sc-spinner" aria-hidden="true"></span>}Prepare replacement</button></div>
                 </div>
             }
-            <div class="fingerprint-section">
-                <div class="fingerprint-section-heading"><h3>Enroll a fingerprint</h3></div>
-                @if (!fingerprintTeacher.IsActive) { <p class="fingerprint-hint">Activate this teacher before enrollment.</p> }
-                else if (teacherFingerprints.Count >= 2) { <p class="fingerprint-hint">Both fingerprint slots are filled. Use Edit label or Rescan / replace above to update an existing fingerprint; a third slot cannot be added.</p> }
-                else
-                {
-                    <div class="fingerprint-enroll-form">
-                        <label>Finger
-                            <select @bind="preparationFinger">
-                                <option value="">Select a finger</option>
-                                @foreach (var finger in FingerprintSlots.All) { <option value="@finger">@finger</option> }
-                            </select>
-                        </label>
-                        <button type="button" class="primary-button" disabled="@preparingEnrollment" @onclick="PrepareEnrollment">Reserve slot</button>
-                    </div>
-                    <p class="fingerprint-hint">A free slot is selected from recent scanner inventory and checked again before capture.</p>
-                }
-            </div>
-            @if (preparationsLoaded)
+            @if (showEnrollmentFlow)
             {
-                @if (enrollmentPreparations.Any(item => item.TeacherId == fingerprintTeacher.Id))
+                <ol class="fingerprint-steps" aria-label="Fingerprint enrollment steps">
+                    <li class="@(enrollmentStep == 1 ? "current" : "")" aria-current="@(enrollmentStep == 1 ? "step" : null)"><span>1</span> Enroll</li>
+                    <li class="@(enrollmentStep == 2 ? "current" : "")" aria-current="@(enrollmentStep == 2 ? "step" : null)"><span>2</span> Preparation</li>
+                    <li class="@(enrollmentStep == 3 ? "current" : "")" aria-current="@(enrollmentStep == 3 ? "step" : null)"><span>3</span> Consent</li>
+                </ol>
+                @if (enrollmentStep == 1 && teacherFingerprints.Count < 2)
+                {
+                    <div class="fingerprint-section">
+                        @if (!fingerprintTeacher.IsActive) { <p class="fingerprint-hint">Activate this teacher before enrollment.</p> }
+                        else
+                        {
+                            <div class="fingerprint-enroll-form">
+                                <label>
+                                    <select @bind="preparationFinger" disabled="@preparingEnrollment" aria-label="Finger">
+                                        <option value="">Select a finger</option>
+                                        @foreach (var finger in FingerprintSlots.All) { <option value="@finger">@finger</option> }
+                                    </select>
+                                </label>
+                                <button type="button" class="primary-button" disabled="@preparingEnrollment" @onclick="PrepareEnrollment">@if (preparingEnrollment) {<span class="sc-spinner" aria-hidden="true"></span>}Reserve slot</button>
+                            </div>
+                        }
+                        @if (teacherPreparations.Count > 0)
+                        {
+                            <div class="fingerprint-actions"><button type="button" class="secondary-button" disabled="@preparingEnrollment" @onclick="() => viewEnrollmentForm = false">View preparations</button></div>
+                        }
+                    </div>
+                }
+                else if (enrollmentStep == 2)
                 {
                     <div class="fingerprint-section">
                         <div class="fingerprint-section-heading"><h3>Preparations</h3></div>
-                        @foreach (var preparation in enrollmentPreparations.Where(item => item.TeacherId == fingerprintTeacher.Id))
+                        @foreach (var preparation in teacherPreparations)
                         {
                             <div class="fingerprint-item">
                                 <div class="fingerprint-item-details">
@@ -1002,14 +1058,14 @@
                                 @if (!preparation.HasUnresolvedWrite)
                                 {
                                     <div class="fingerprint-actions">
-                                        <button type="button" class="secondary-button" @onclick="() => CancelEnrollmentPreparation(preparation.Id)">Cancel</button>
+                                        <button type="button" class="secondary-button" disabled="@preparingEnrollment" @onclick="() => CancelEnrollmentPreparation(preparation.Id)">Cancel</button>
                                         @if (preparation.HasActiveAuthorization)
                                         {
-                                            <button type="button" class="secondary-button" @onclick="() => RevokeEnrollmentAuthorization(preparation.Id)">Revoke consent</button>
+                                            <button type="button" class="secondary-button" disabled="@preparingEnrollment" @onclick="() => RevokeEnrollmentAuthorization(preparation.Id)">Revoke consent</button>
                                         }
                                         else
                                         {
-                                            <button type="button" class="secondary-button" @onclick="() => SelectEnrollmentAuthorization(preparation.Id)">Select for consent</button>
+                                            <button type="button" class="secondary-button" disabled="@preparingEnrollment" @onclick="() => SelectEnrollmentAuthorization(preparation.Id)">Select for consent</button>
                                         }
                                     </div>
                                 }
@@ -1018,7 +1074,7 @@
                         <p class="fingerprint-hint">Cancelling a preparation leaves its slot blocked.</p>
                     </div>
                 }
-                @if (enrollmentPreparations.FirstOrDefault(item => item.TeacherId == fingerprintTeacher.Id && item.Id == authorizationPreparationId && !item.HasUnresolvedWrite && !item.HasActiveAuthorization) is { } selected)
+                else if (enrollmentStep == 3 && selected is not null)
                 {
                     <div class="fingerprint-confirm @(selected.IsReplacement ? "fingerprint-warning" : "")">
                         <h3>Confirm consent</h3>
@@ -1026,14 +1082,53 @@
                         @if (selected.IsReplacement) { <p>This overwrites the existing fingerprint. An interrupted write may remain blocked without automatic recovery.</p> }
                         <p>Expires in 5 minutes. On the scanner: Admin → @(selected.IsReplacement ? "Replace finger" : "Enroll finger").</p>
                         <label class="fingerprint-check"><input type="checkbox" @bind="authorizationConfirmed" /><span>I confirm these details.</span></label>
-                        <div class="fingerprint-actions"><button type="button" class="primary-button" disabled="@(!authorizationConfirmed)" @onclick="AuthorizeEnrollment">Record consent</button></div>
+                        <div class="fingerprint-actions">
+                            <button type="button" class="secondary-button" disabled="@preparingEnrollment" @onclick="BackToEnrollmentPreparations">Back</button>
+                            <button type="button" class="primary-button" disabled="@(!authorizationConfirmed || preparingEnrollment)" @onclick="AuthorizeEnrollment">@if (preparingEnrollment) {<span class="sc-spinner" aria-hidden="true"></span>}Record consent</button>
+                        </div>
                     </div>
                 }
             }
+            @if (enrollmentProgressLog.Count > 0)
+            {
+            <div class="fingerprint-live-status">
+                <div class="fingerprint-section-heading">
+                    <h3>Live scanner activity</h3>
+                    @if (enrollmentProgress is { } liveProgress && LiveProgressTone(liveProgress.Stage) == "active")
+                    {
+                        <span class="sc-spinner" aria-hidden="true"></span>
+                    }
+                </div>
+                <div class="fingerprint-live-log" role="log" aria-label="Scanner activity history">
+                    @foreach (var entry in enrollmentProgressLog)
+                    {
+                        <div class="fingerprint-live-entry">
+                            <span class="fingerprint-live-time">@entry.Time.ToString("HH:mm:ss")</span>
+                            <span>@entry.Text</span>
+                        </div>
+                    }
+                </div>
+            </div>
+            }
+            @if (!scannerEnrollmentInProgress)
+            {
             <div class="dialog-actions">
+                @if (preparationsLoaded && teacherFingerprints.Count < 2 && teacherPreparations.Count == 0 && !viewEnrollmentForm)
+                {
+                    <button type="button" class="primary-button" disabled="@preparingEnrollment" @onclick="() => viewEnrollmentForm = true">Enroll</button>
+                }
+                else if (teacherPreparations.Count == 0 && viewEnrollmentForm)
+                {
+                    <button type="button" class="secondary-button" disabled="@preparingEnrollment" @onclick="() => viewEnrollmentForm = false">Back</button>
+                }
+                else if (preparationsLoaded && enrollmentStep == 2 && teacherFingerprints.Count < 2)
+                {
+                    <button type="button" class="secondary-button" disabled="@preparingEnrollment" @onclick="() => viewEnrollmentForm = true">Back to enroll</button>
+                }
                 <button type="button" class="secondary-button" disabled="@preparingEnrollment" @onclick="() => OpenTeacherFingerprints(fingerprintTeacher)">Refresh</button>
                 <button type="button" class="secondary-button" disabled="@preparingEnrollment" @onclick="CloseTeacherFingerprints">Close</button>
             </div>
+            }
         </section>
     </div>
 }
@@ -1041,6 +1136,38 @@
 @if (clearFingerprintsOpen)
 {
     <div class="modal-backdrop"><section class="dialog-card" role="dialog" aria-modal="true"><span class="dialog-icon danger"><i class="fas fa-fingerprint"></i></span><h2>Clear fingerprint devices?</h2><p>This deletes all fingerprint template records and tells every active scanner to wipe its sensor. Type <strong>CLEAR</strong> to confirm.</p><input @bind="clearFingerprintsConfirmation" placeholder="Type CLEAR" /><div class="dialog-actions"><button class="secondary-button" @onclick='() => clearFingerprintsOpen = false'>Cancel</button><button class="danger-button" @onclick="ClearFingerprintDevices">Clear fingerprints</button></div></section></div>
+}
+
+@if (distributedDeletionTrackingSlot is { } trackingSlot)
+{
+    <div class="modal-backdrop">
+        <section class="dialog-card" role="dialog" aria-modal="true">
+            <span class="dialog-icon danger"><i class="fas fa-fingerprint"></i></span>
+            <h2>Deleting fingerprint everywhere</h2>
+            @if (distributedDeletionStatus is { SlotReleased: true })
+            {
+                <p class="fingerprint-feedback" role="status"><strong>Done.</strong> Slot @trackingSlot was cleared on every scanner and is released for new enrollments.</p>
+            }
+            else if (distributedDeletionStatus is { } deletionStatus)
+            {
+                <p role="status"><span class="sc-spinner" aria-hidden="true"></span> Attendance matching already stopped. <strong>@deletionStatus.PendingDevices.Count scanner(s)</strong> still clearing slot @trackingSlot:</p>
+                <ul class="fingerprint-pending-devices">
+                    @foreach (var device in deletionStatus.PendingDevices)
+                    {
+                        <li><span class="status-badge pending">Clearing</span> @device</li>
+                    }
+                </ul>
+                <p class="form-help">Scanners clear the slot within about a minute while idle; offline scanners finish when they reconnect. You can close this dialog — clearing continues in the background, and the slot stays blocked until all confirm.</p>
+            }
+            else
+            {
+                <p role="status"><span class="sc-spinner" aria-hidden="true"></span> Checking scanner status…</p>
+            }
+            <div class="dialog-actions">
+                <button type="button" class="secondary-button" @onclick="CloseDistributedDeletionTracking">Close</button>
+            </div>
+        </section>
+    </div>
 }
 
 @if (irReconciliation is { } reconciliation)
@@ -1151,6 +1278,8 @@
     private string fingerprintLabel = string.Empty;
     private TeacherFingerprint? fingerprintDeletionSelection;
     private bool fingerprintDeletionConfirmed;
+    private TeacherFingerprint? distributedDeletionSelection;
+    private bool distributedDeletionConfirmed;
     private TeacherFingerprint? replacementSelection;
     private BiometricDeviceEntry? replacementDevice;
     private bool replacementConfirmed;
@@ -1159,6 +1288,7 @@
     private bool preparingEnrollment;
     private string preparationFinger = string.Empty;
     private bool preparationsLoaded;
+    private bool viewEnrollmentForm;
     private IReadOnlyList<FingerprintEnrollmentPreparation> enrollmentPreparations = Array.Empty<FingerprintEnrollmentPreparation>();
     private string? authorizationPreparationId;
     private bool authorizationAllowOccupied;
@@ -1555,6 +1685,8 @@
             attendance = (await attendanceTask).ToList();
             temperatureLogs = (await temperatureLogsTask).ToList();
             fingerprintTemplateCount = await fingerprintCountTask;
+            await LoadEnrollmentPreparations();
+            await RefreshPendingRemovalTeachersAsync();
             irSnapshots = await IrAdministration.GetAsync();
             irStatusUnavailable = false;
             hasAdminDevicePin = await AuthService.HasAdminDevicePinAsync();
@@ -1610,12 +1742,112 @@
                 {
                     await RefreshLiveStateAsync();
                 }
+                if (fingerprintTeacher is not null)
+                {
+                    await RefreshEnrollmentProgressAsync();
+                }
+                if (distributedDeletionTrackingSlot is not null)
+                {
+                    await RefreshDistributedDeletionStatusAsync();
+                }
+                if (active == "teachers" || distributedDeletionTrackingSlot is not null)
+                {
+                    await RefreshPendingRemovalTeachersAsync();
+                }
             }
         }
         catch (OperationCanceledException)
         {
         }
     }
+
+    private EnrollmentProgressView? enrollmentProgress;
+    private string? lastEnrollmentProgressKey;
+    private readonly List<(DateTime Time, string Text)> enrollmentProgressLog = new();
+    // Slots already accepted into the log; keeps a slot relevant through the
+    // final stages after its preparation row is removed at finish.
+    private readonly HashSet<long> liveLogSlots = new();
+
+    // The live panel appears once this teacher has an active consent and stays
+    // through the operation (claiming consumes the consent, but the log keeps
+    // the panel alive until the dialog closes or another teacher is opened).
+    private bool ShowLiveScannerActivity =>
+        enrollmentProgressLog.Count > 0 ||
+        (fingerprintTeacher is not null && enrollmentPreparations.Any(item =>
+            item.TeacherId == fingerprintTeacher.Id && item.HasActiveAuthorization));
+
+    private bool IsProgressRelevant(EnrollmentProgressView progress) =>
+        progress.Slot != 0 &&
+        (liveLogSlots.Contains(progress.Slot) ||
+         (fingerprintTeacher is not null && enrollmentPreparations.Any(item =>
+             item.TeacherId == fingerprintTeacher.Id && item.Slot == progress.Slot)));
+
+    private async Task RefreshEnrollmentProgressAsync()
+    {
+        try
+        {
+            if (!ShowLiveScannerActivity)
+            {
+                enrollmentProgress = null;
+                lastEnrollmentProgressKey = null;
+                return;
+            }
+            var latest = await EnrollmentProgress.ReadEnrollmentScannerAsync(Configuration);
+            // Only stages for this teacher's own slot(s) are shown and logged;
+            // stale or unrelated operations on the scanner stay hidden.
+            enrollmentProgress = latest is not null && IsProgressRelevant(latest) ? latest : null;
+            var key = latest is null ? null
+                : FormattableString.Invariant($"{latest.Stage}:{latest.UpdatedUtc:O}");
+            if (key != lastEnrollmentProgressKey)
+            {
+                lastEnrollmentProgressKey = key;
+                if (enrollmentProgress is { } changed && (DateTime.UtcNow - changed.UpdatedUtc) < TimeSpan.FromMinutes(10))
+                {
+                    liveLogSlots.Add(changed.Slot);
+                    var text = DescribeEnrollmentProgress(changed.Stage) +
+                        (changed.Slot > 0 ? FormattableString.Invariant($" (slot {changed.Slot})") : "");
+                    enrollmentProgressLog.Insert(0, (changed.UpdatedUtc.ToLocalTime(), text));
+                    if (enrollmentProgressLog.Count > 50)
+                        enrollmentProgressLog.RemoveAt(enrollmentProgressLog.Count - 1);
+                }
+                // A fresh completion means new mappings exist; refresh the dialog data.
+                if (enrollmentProgress?.Stage == "complete" && fingerprintTeacher is not null)
+                {
+                    teacherFingerprints = await AuthService.GetTeacherFingerprintsAsync(fingerprintTeacher.Id);
+                    await LoadEnrollmentPreparations();
+                }
+            }
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Enrollment progress refresh failed.");
+        }
+    }
+
+    private static string LiveProgressTone(string stage) => stage switch
+    {
+        "complete" => "success",
+        "upload_failed" or "held" => "warning",
+        "capture_failed" or "failed" => "error",
+        _ => "active"
+    };
+
+    private static string DescribeEnrollmentProgress(string stage) => stage switch
+    {
+        "authorized" => "Operation received — starting capture",
+        "place_finger" => "Waiting: place finger on the sensor",
+        "remove_finger" => "Waiting: remove finger",
+        "place_again" => "Waiting: place the same finger again",
+        "storing" => "Storing the fingerprint on the sensor",
+        "uploading" => "Uploading the template for distribution",
+        "complete" => "Enrollment complete",
+        "upload_failed" => "Enrolled, but the template upload failed (not distributed yet)",
+        "capture_failed" => "Capture failed or timed out — authorize again to retry",
+        "held" => "Enrollment held or pending — do not clear; it retries automatically",
+        "failed" => "Enrollment refused or failed — check the preparation",
+        _ => stage
+    };
 
     private async Task Navigate(string section)
     {
@@ -2602,6 +2834,13 @@
         {
             var fingerprints = await AuthService.GetTeacherFingerprintsAsync(teacher.Id);
             var preparations = await AuthService.GetFingerprintEnrollmentPreparationsAsync();
+            if (fingerprintTeacher?.Id != teacher.Id)
+            {
+                enrollmentProgress = null;
+                lastEnrollmentProgressKey = null;
+                enrollmentProgressLog.Clear();
+                liveLogSlots.Clear();
+            }
             fingerprintTeacher = teacher;
             message = string.Empty;
             teacherFingerprints = fingerprints;
@@ -2612,6 +2851,7 @@
             preparationsLoaded = true;
             preparationTeacherId = teacher.Id;
             preparationFinger = string.Empty;
+            viewEnrollmentForm = false;
             authorizationPreparationId = null;
             authorizationConfirmed = false;
             authorizationAllowOccupied = false;
@@ -2619,6 +2859,8 @@
             fingerprintLabelSelection = null;
             fingerprintDeletionSelection = null;
             fingerprintDeletionConfirmed = false;
+            distributedDeletionSelection = null;
+            distributedDeletionConfirmed = false;
             replacementDevice = null;
             replacementConfirmed = false;
         }
@@ -2639,6 +2881,8 @@
         fingerprintLabelSelection = null;
         fingerprintDeletionSelection = null;
         fingerprintDeletionConfirmed = false;
+        distributedDeletionSelection = null;
+        distributedDeletionConfirmed = false;
         replacementDevice = null;
         replacementConfirmed = false;
     }
@@ -2685,8 +2929,85 @@
         replacementSelection = null;
         replacementDevice = null;
         fingerprintLabelSelection = null;
+        distributedDeletionSelection = null;
         fingerprintDeletionSelection = fingerprint;
         fingerprintDeletionConfirmed = false;
+    }
+
+    private void SelectDistributedDeletion(TeacherFingerprint fingerprint)
+    {
+        replacementSelection = null;
+        replacementDevice = null;
+        fingerprintLabelSelection = null;
+        fingerprintDeletionSelection = null;
+        distributedDeletionSelection = fingerprint;
+        distributedDeletionConfirmed = false;
+    }
+
+    private async Task RequestDistributedDeletion()
+    {
+        if (preparingEnrollment || !distributedDeletionConfirmed || fingerprintTeacher is null ||
+            distributedDeletionSelection is null) return;
+        preparingEnrollment = true;
+        try
+        {
+            var slot = distributedDeletionSelection.Slot;
+            var result = await AuthService.RequestDistributedFingerprintDeletionAsync(
+                fingerprintTeacher.Id, slot, distributedDeletionSelection.FingerPosition);
+            if (!result.Succeeded) { Toast(result.Error ?? "Could not delete the fingerprint."); return; }
+            distributedDeletionSelection = null;
+            distributedDeletionConfirmed = false;
+            distributedDeletionTrackingSlot = slot;
+            distributedDeletionStatus = null;
+            await OpenTeacherFingerprints(fingerprintTeacher);
+            await RefreshDistributedDeletionStatusAsync();
+        }
+        catch (MySqlConnector.MySqlException exception)
+        {
+            Logger.LogError(exception, "Distributed fingerprint deletion failed.");
+            Toast("Could not delete the fingerprint. Check the database and migration 054.");
+        }
+        finally { preparingEnrollment = false; }
+    }
+
+    private long? distributedDeletionTrackingSlot;
+    private DistributedDeletionStatus? distributedDeletionStatus;
+    private HashSet<long> pendingRemovalTeachers = new();
+
+    private async Task RefreshPendingRemovalTeachersAsync()
+    {
+        try
+        {
+            pendingRemovalTeachers = new HashSet<long>(
+                await new FingerprintTemplateSyncService(Configuration).GetPendingRemovalTeacherIdsAsync());
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Pending removal indicator refresh failed.");
+        }
+    }
+
+    private async Task RefreshDistributedDeletionStatusAsync()
+    {
+        if (distributedDeletionTrackingSlot is not { } slot || Configuration is null) return;
+        try
+        {
+            distributedDeletionStatus = await new FingerprintTemplateSyncService(Configuration)
+                .GetDistributedDeletionStatusAsync(slot);
+            await RefreshPendingRemovalTeachersAsync();
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Distributed deletion status refresh failed.");
+        }
+    }
+
+    private void CloseDistributedDeletionTracking()
+    {
+        distributedDeletionTrackingSlot = null;
+        distributedDeletionStatus = null;
     }
 
     private async Task RequestFingerprintDeletion()
@@ -2762,6 +3083,7 @@
             replacementSelection = null;
             replacementDevice = null;
             replacementConfirmed = false;
+            viewEnrollmentForm = false;
             if (await LoadEnrollmentPreparations())
                 Toast("Replacement prepared and slot blocked. Select the preparation and record consent.");
             else
@@ -2791,6 +3113,20 @@
         }
     }
 
+    // Summarizes a teacher's enrollment preparations for the directory row badge.
+    private string? EnrollmentStateFor(long teacherId)
+    {
+        string? state = null;
+        foreach (var preparation in enrollmentPreparations)
+        {
+            if (preparation.TeacherId != teacherId) continue;
+            if (preparation.HasUnresolvedWrite) return "Write unresolved";
+            if (preparation.HasActiveAuthorization) state = "Consent active";
+            else state ??= "Enroll pending";
+        }
+        return state;
+    }
+
     private async Task PrepareEnrollment()
     {
         if (preparingEnrollment) return;
@@ -2804,6 +3140,7 @@
         {
             var result = await AuthService.PrepareFingerprintEnrollmentAutomaticallyAsync(teacherId, preparationFinger);
             if (!result.Succeeded) { Toast(result.Error ?? "Could not prepare enrollment."); return; }
+            viewEnrollmentForm = false;
             if (await LoadEnrollmentPreparations())
                 Toast("Slot reserved and blocked. Select the preparation and record consent before starting enrollment.");
             else
@@ -2840,6 +3177,14 @@
         authorizationConfirmed = false;
     }
 
+    private void BackToEnrollmentPreparations()
+    {
+        authorizationPreparationId = null;
+        authorizationAllowOccupied = false;
+        authorizationConfirmed = false;
+        viewEnrollmentForm = false;
+    }
+
     private async Task AuthorizeEnrollment()
     {
         if (!authorizationConfirmed || authorizationPreparationId is null)
@@ -2847,6 +3192,8 @@
             Toast("Select and confirm the enrollment details.");
             return;
         }
+        if (preparingEnrollment) return;
+        preparingEnrollment = true;
         try
         {
             var preparation = enrollmentPreparations.FirstOrDefault(item =>
@@ -2870,6 +3217,7 @@
             Logger.LogError(exception, "Could not record fingerprint enrollment consent.");
             Toast("Could not record consent. Check the database and migration 023.");
         }
+        finally { preparingEnrollment = false; }
     }
 
     private async Task RevokeEnrollmentAuthorization(string id)

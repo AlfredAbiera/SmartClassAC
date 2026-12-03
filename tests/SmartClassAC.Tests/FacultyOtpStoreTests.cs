@@ -445,6 +445,32 @@ public sealed class FacultyOtpStoreTests
     }
 
     [MariaDbFact]
+    public async Task ClassroomHandoverBlocksAttendanceOtpIssuanceAndRedemptionUntilEnd()
+    {
+        await WithDatabase(async (_, connection, secret) =>
+        {
+            var (service, serial) = await AttendanceOtpFixture(connection, secret);
+            Assert.True((await service.RequestAsync(2, 101, "in")).Succeeded);
+            var code = serial.Code!;
+            await Execute(connection, """
+                INSERT INTO teacher_semesters (teacher_account_id, semester_id) VALUES (3, 100);
+                INSERT INTO class_schedules (id, teacher_account_id, original_teacher_account_id, classroom_id,
+                    classroom_name, semester_id, schedule_kind, subject_name, schedule_date, start_time, end_time)
+                SELECT 102, 3, 3, classroom_id, classroom_name, semester_id, 'Regular', 'Previous', schedule_date,
+                    SUBTIME(start_time, '00:20:00'), start_time FROM class_schedules WHERE id=101;
+                """);
+            Assert.False((await service.RequestAsync(2, 101, "in")).Succeeded);
+            Assert.False(await service.RedeemAsync("1000000001", code, default));
+            await using (var count = new MySqlCommand("SELECT COUNT(*) FROM attendance_logs WHERE class_schedule_id=101;", connection))
+                Assert.Equal(0L, Convert.ToInt64(await count.ExecuteScalarAsync()));
+            await Execute(connection, """
+                UPDATE class_schedules SET end_time=SUBTIME(end_time, '00:11:00') WHERE id=102;
+                """);
+            Assert.True(await service.RedeemAsync("1000000001", code, default));
+        });
+    }
+
+    [MariaDbFact]
     public async Task AttendanceOtpStartsAndEndsOnlyApprovedClassOnApprovedDevice()
     {
         await WithDatabase(async (_, connection, secret) =>
@@ -1040,6 +1066,78 @@ public sealed class FacultyOtpStoreTests
     }
 
     [MariaDbFact]
+    public async Task ClassroomHandoverRespectsScheduledEndAndNotAttendanceTimeout()
+    {
+        await WithDatabase(async (_, connection, _) =>
+        {
+            var options = new SchoolTimeOptions();
+            var date = SchoolClock.Today(options).AddDays(1);
+            await Execute(connection, $"""
+                INSERT INTO user_accounts (id, username, display_name, password_hash, role, is_active)
+                    VALUES (2, 'teacher2', 'Teacher 2', 'hash', 'Teacher', 1);
+                INSERT INTO classrooms (id, name, capacity) VALUES (1, 'Room A', 30), (2, 'Room B', 30);
+                INSERT INTO semesters (id, name, start_date, end_date, is_active)
+                    VALUES (100, 'Test', '{date:yyyy-MM-dd}', '{date.AddDays(7):yyyy-MM-dd}', 1);
+                INSERT INTO teacher_semesters (teacher_account_id, semester_id) VALUES (1, 100), (2, 100);
+                INSERT INTO class_schedules (id, teacher_account_id, original_teacher_account_id, classroom_id,
+                    classroom_name, semester_id, schedule_kind, subject_name, schedule_date, start_time, end_time)
+                    VALUES (101, 1, 1, 1, 'Room A', 100, 'Regular', 'First', '{date:yyyy-MM-dd}', '09:00:00', '10:00:00'),
+                           (102, 2, 2, 1, 'Room A', 100, 'Regular', 'Next', '{date:yyyy-MM-dd}', '10:00:00', '11:00:00'),
+                           (103, 2, 2, 2, 'Room B', 100, 'Regular', 'Other room', '{date:yyyy-MM-dd}', '10:00:00', '11:00:00');
+                """);
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:SmartClassMariaDb"] = connection.ConnectionString
+            }).Build();
+            var repository = new MariaDbUserAccountRepository(config, Options.Create(options));
+            var early = new TimeOnly(9, 50);
+            Assert.False((await repository.StartClassAsync(2, 102, date, early)).Succeeded);
+            Assert.True((await repository.StartClassAsync(2, 103, date, early)).Succeeded);
+            await Execute(connection, "DELETE FROM attendance_logs WHERE class_schedule_id = 103;");
+
+            await Execute(connection, """
+                INSERT INTO attendance_logs (class_schedule_id, teacher_account_id, classroom_id, verification_method, outcome, time_in_utc, time_out_utc, status)
+                VALUES (101, 1, 1, 'System', 'Absent', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), 'Completed');
+                """);
+            Assert.False((await repository.StartClassAsync(2, 102, date, early)).Succeeded);
+            await Execute(connection, "DELETE FROM attendance_logs WHERE class_schedule_id=101;");
+            Assert.True((await repository.StartClassAsync(1, 101, date, new TimeOnly(9, 30))).Succeeded);
+            Assert.False((await repository.StartClassAsync(2, 102, date, early)).Succeeded);
+            await Execute(connection, "UPDATE attendance_logs SET status='Completed', time_out_utc=UTC_TIMESTAMP(6) WHERE class_schedule_id=101;");
+            Assert.False((await repository.StartClassAsync(2, 102, date, early)).Succeeded);
+            await Execute(connection, """
+                INSERT INTO attendance_logs (class_schedule_id, teacher_account_id, classroom_id, verification_method, outcome, time_in_utc, time_out_utc, status)
+                VALUES (102, 2, 1, 'Biometric / fingerprint scanner', 'OnTime', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), 'Completed');
+                """);
+            Assert.Null(await repository.TryInWindowAcReentryAsync(2, 102, 1, date, early));
+            await Execute(connection, """
+                DELETE FROM attendance_logs WHERE class_schedule_id=102;
+                UPDATE attendance_logs SET status='Active', time_out_utc=NULL WHERE class_schedule_id=101;
+                """);
+            Assert.False((await repository.StartClassAsync(2, 102, date, new TimeOnly(9, 59, 59))).Succeeded);
+            Assert.True((await repository.StartClassAsync(2, 102, date, new TimeOnly(10, 0))).Succeeded);
+            await using (var active = new MySqlCommand("SELECT COUNT(*) FROM attendance_logs WHERE classroom_id=1 AND time_out_utc IS NULL;", connection))
+                Assert.Equal(2L, Convert.ToInt64(await active.ExecuteScalarAsync()));
+            await Execute(connection, "UPDATE attendance_logs SET status='Completed', time_out_utc=UTC_TIMESTAMP(6) WHERE class_schedule_id=102;");
+            Assert.Equal("ac_on", (await repository.TryInWindowAcReentryAsync(2, 102, 1, date, new TimeOnly(10, 0)))?.Action);
+
+            await Execute(connection, """
+                DELETE FROM attendance_logs WHERE class_schedule_id=102;
+                UPDATE attendance_logs SET class_extension_minutes=30 WHERE class_schedule_id=101;
+                """);
+            Assert.False((await repository.StartClassAsync(2, 102, date, new TimeOnly(10, 0))).Succeeded);
+            Assert.True((await repository.StartClassAsync(2, 102, date, new TimeOnly(10, 30))).Succeeded);
+            await Execute(connection, $"""
+                DELETE FROM attendance_logs WHERE class_schedule_id=102;
+                INSERT INTO class_schedules (id, teacher_account_id, original_teacher_account_id, classroom_id,
+                    classroom_name, semester_id, schedule_kind, subject_name, schedule_date, start_time, end_time, replaces_schedule_id)
+                    VALUES (104, 1, 1, 2, 'Room B', 100, 'Makeup', 'Replacement', '{date.AddDays(1):yyyy-MM-dd}', '09:00:00', '10:00:00', 101);
+                """);
+            Assert.True((await repository.StartClassAsync(2, 102, date, early)).Succeeded);
+        });
+    }
+
+    [MariaDbFact]
     public async Task EarlyTimeInStartsAcAtFifteenMinutesAndSupportsReentry()
     {
         await WithDatabase(async (_, connection, _) =>
@@ -1088,6 +1186,52 @@ public sealed class FacultyOtpStoreTests
             Assert.Equal(101, await repository.FindInWindowScheduleIdAsync(1, 1, date, new TimeOnly(9, 50)));
             Assert.Equal(102, await repository.FindInWindowScheduleIdAsync(1, 1, date, new TimeOnly(10, 0)));
             Assert.Null(await repository.FindInWindowScheduleIdAsync(1, 1, date, new TimeOnly(11, 0)));
+        });
+    }
+
+    [MariaDbFact]
+    public async Task ClassroomHandoverBlocksFingerprintUntilPreviousScheduleEnds()
+    {
+        await WithDatabase(async (_, connection, _) =>
+        {
+            var zone = TimeZoneInfo.GetSystemTimeZones().First(z =>
+            {
+                var hour = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, z).Hour;
+                return hour >= 10 && hour < 20;
+            });
+            var options = new SchoolTimeOptions { TimeZoneId = zone.Id };
+            var now = SchoolClock.GetNow(options);
+            var nextStart = now.AddMinutes(10);
+            await Execute(connection, $"""
+                INSERT INTO user_accounts (id, username, display_name, password_hash, role, is_active)
+                    VALUES (2, 'previous', 'Previous', 'hash', 'Teacher', 1);
+                INSERT INTO classrooms (id, name, capacity) VALUES (1, 'Room A', 30);
+                UPDATE biometric_devices SET classroom_id=1 WHERE id=1;
+                INSERT INTO fingerprint_templates (user_account_id, finger_position, template_identifier)
+                    VALUES (1, 'Left thumb', 10);
+                INSERT INTO semesters (id, name, start_date, end_date, is_active)
+                    VALUES (100, 'Test', '{now:yyyy-MM-dd}', '{now.AddDays(1):yyyy-MM-dd}', 1);
+                INSERT INTO teacher_semesters (teacher_account_id, semester_id) VALUES (1, 100), (2, 100);
+                INSERT INTO class_schedules (id, teacher_account_id, original_teacher_account_id, classroom_id,
+                    classroom_name, semester_id, schedule_kind, subject_name, schedule_date, start_time, end_time)
+                    VALUES (101, 2, 2, 1, 'Room A', 100, 'Regular', 'Previous', '{now:yyyy-MM-dd}', '{now.AddMinutes(-10):HH:mm:ss}', '{nextStart:HH:mm:ss}'),
+                           (102, 1, 1, 1, 'Room A', 100, 'Regular', 'Next', '{now:yyyy-MM-dd}', '{nextStart:HH:mm:ss}', '{now.AddMinutes(70):HH:mm:ss}');
+                """);
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:SmartClassMariaDb"] = connection.ConnectionString
+            }).Build();
+            var repository = new MariaDbUserAccountRepository(configuration, Options.Create(options));
+            var scanner = new DeviceFingerprintService(repository, Options.Create(options), new PasswordHasher(), new LoginAttemptLimiter());
+            var blocked = await scanner.ScanAsync(10, "1000000001");
+            Assert.False(blocked.Ok);
+            Assert.Contains("preceding classroom schedule", blocked.Message);
+            await using (var count = new MySqlCommand("SELECT COUNT(*) FROM attendance_logs WHERE class_schedule_id=102;", connection))
+                Assert.Equal(0L, Convert.ToInt64(await count.ExecuteScalarAsync()));
+            await Execute(connection, $"UPDATE class_schedules SET end_time='{now.AddMinutes(-1):HH:mm:ss}' WHERE id=101;");
+            var started = await scanner.ScanAsync(10, "1000000001");
+            Assert.True(started.Ok);
+            Assert.Equal("started", started.Action);
         });
     }
 

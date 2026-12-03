@@ -253,6 +253,11 @@ An eligible fingerprint scan may start attendance and request AC from exactly
 The scheduled end, buzzer timing, and missing-time-out deadline do not move.
 If an ongoing class and an early upcoming class both match, the ongoing class
 is selected first. Early re-entry uses the same attendance window.
+In the same classroom, a preceding valid schedule blocks an upcoming class's
+early time-in and re-entry until the preceding scheduled end, including any
+approved extension. This reservation applies even if the earlier teacher
+timed out early or did not time in. At the end, the next class can start even
+if the preceding attendance remains open during its missing-time-out grace.
 An early logout excludes the ending class's own remaining window when deciding
 whether to turn off; another active or in-window class keeps it on. Re-entry
 reopens attendance even when the room is already Cooling. Reconciliation clears

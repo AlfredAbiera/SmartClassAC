@@ -306,6 +306,9 @@ SQL in [`Migrations/`](Migrations/) is applied in order by `DatabaseMigrationRun
 | `047_schedule_substitutions.sql` | Records substitution verification and invalidates codes after schedule changes |
 | `050_fingerprint_deletion.sql` | Guards individual sensor deletion requests and stores completion receipts |
 | `051_employee_number_sequence.sql` | Allocates unique sequential faculty employee numbers |
+| `052_fingerprint_template_sync.sql` | Encrypted template blobs, per-device install tracking, multi-device template bindings |
+| `053_enrollment_progress.sql` | Live enrollment progress telemetry shown in the portal fingerprint dialog |
+| `054_fingerprint_template_removals.sql` | Queued per-device sensor removals; slot released after all devices confirm |
 
 Fresh installs also define `employee_number` / `device_pin` / unique `phone` in `001`; later migrations stay safe for older databases.
 
@@ -497,6 +500,18 @@ proof of sensor contents. Host simulations pass, but the new deletion flow has
 not been built, uploaded or tested on hardware; validate on a controlled
 scanner before relying on it. Do not use the all-scanner wipe for one finger.
 
+**Fingerprint template sync (registration device)** is experimental and
+disabled by default; the server side is implemented and the firmware side is
+not yet. It enrolls faculty once on the administrator-selected enrollment
+scanner and distributes encrypted sensor templates to every other paired
+scanner through `POST /api/device/fingerprint/template/{upload|sync|fetch|confirm}`
+(migration `052`, flags `EnrollmentSecurity:EnableTemplateUpload` and
+`EnableTemplateDistribution`, persistent `EnrollmentSecurity:TemplateStorageKey`).
+See the [fingerprint template sync guide](docs/TEMPLATE_SYNC.md) for the data
+model, endpoint protocol, key setup commands and limitations, and the
+[AS608 template transfer PoC guide](docs/TEMPLATE_TRANSFER_POC.md) for the
+bench validation procedure required before deploying new sensor modules.
+
 Migration `024` and firmware `1.6.22` add an experimental, read-only inventory prerequisite for automatic slot selection. When the firmware is compiled with enrollment writes enabled and the independent `EnrollmentSecurity:EnableInventoryApi` flag is enabled, an idle paired scanner periodically reads its capacity and index bitmap and sends an authenticated, challenge-bound snapshot. The server stores only the latest accepted snapshot. Inventory is disabled by default, supports capacities from 2 through 2048, and requires the per-device enrollment key and the same Development-only HTTP policy as the enrollment routes. The teacher fingerprint dialog automatically reserves a sensor-empty, globally unmapped and unblocked slot from a snapshot whose challenge was issued within 90 seconds. If no recent inventory is available, check that the scanner is online and retry after it refreshes. Snapshots and outstanding inventory challenges are invalidated when writes are guarded or finished and when sensor clearing is requested or reported. Reports are rejected while a write is guarded or a clear is pending. Even a recent snapshot is not write permission: the scanner checks the slot again before capture and refuses an occupied slot.
 
 On the development scanner `1000000005`, a hardware report was received with capacity 300 and the index bits for slots 2 and 3 set. This confirms one report was stored; it does not validate all sensor index behavior, freshness after a write, or automatic allocation.
@@ -607,7 +622,7 @@ Admins can permanently delete a device after ending any active session and turni
 
 **Server health:** firmware `1.2.9+` polls `GET /health` every 30s (and on boot / WiFi reconnect / Serial `HEALTH`). Idle LCD (firmware `1.2.14+`) keeps **Ready to scan** on row 1 and shows **Offline** on row 2 when WiFi is up but SmartClass is unreachable (or WiFi is down); fingerprint scans are blocked until health returns Healthy (HTTP 200).
 
-**Attendance vs AC re-entry:** the first eligible scan, from 15 minutes before the scheduled start until the scheduled end, creates one attendance session (`started` → AC Cooling); an early punch is on time and does not change the scheduled end or buzzer times. The next scan ends it and records time-out. The room remains on if a different class is active or currently scheduled, otherwise it turns off, even if the ending class's own window remains open. A further scan in the same window, including the early window, reopens that attendance row regardless of the room's existing AC status; the next scan ends it again. Outside the window, scans return `no_schedule`. Automatic missing-time-out closure applies the same overlap rule. Reconciliation clears attendance power when no active session or in-window schedule remains; `Remote` / `Override` status is not automatically cleared. An early scan requests AC immediately; physical operation still depends on the scanner and AC configuration.
+**Attendance vs AC re-entry:** the first eligible scan, from 15 minutes before the scheduled start until the scheduled end, creates one attendance session (`started` → AC Cooling); an early punch is on time and does not change the scheduled end or buzzer times. An earlier valid class in the same room reserves it until its scheduled end (including any approved extension): the next class cannot time in or re-enter early, even if the earlier teacher timed out or was absent. At that end the next class may time in even when the previous teacher has not timed out and is still in the missing-time-out grace period. Other rooms are unaffected. The next scan ends the session and records time-out. The room remains on if a different class is active or currently scheduled, otherwise it turns off, even if the ending class's own window remains open. A further scan in the same window, including the early window, can reopen that attendance row subject to the same room reservation; the next scan ends it again. Outside the window, scans return `no_schedule`. Automatic missing-time-out closure applies the same overlap rule. Reconciliation clears attendance power when no active session or in-window schedule remains; `Remote` / `Override` status is not automatically cleared. An early scan requests AC immediately; physical operation still depends on the scanner and AC configuration.
 
 ### Device PIN
 
@@ -1276,6 +1291,18 @@ Document every shipped change here (newest first). Also update the relevant sect
 | Demo seed | [Demo / test data](#demo--test-data) |
 
 ### Entries
+
+#### 2026-12-01 — Fingerprint template sync groundwork (registration device)
+
+- Bench PoC (`esp32/template_transfer_poc/`) proved AS608 cross-module template transfer: `UpChar` → ESP32 RAM → `DownChar` + `Store` on a second module, matching the enrolled finger (768-byte templates; optional `DownChar` ack quirk handled). Guide: [docs/TEMPLATE_TRANSFER_POC.md](docs/TEMPLATE_TRANSFER_POC.md).
+- Added migration `052_fingerprint_template_sync.sql`: encrypted `fingerprint_template_blobs`, `fingerprint_template_installs`, and a composite `fingerprint_template_device_bindings` primary key for multi-device bindings.
+- Added `POST /api/device/fingerprint/template/{upload|sync|fetch|confirm}` (+`/challenge`) in `FingerprintTemplateSyncService`, gated by `EnrollmentSecurity:EnableTemplateUpload` / `EnableTemplateDistribution`, both off by default; blobs are AES-GCM encrypted with the new persistent `EnrollmentSecurity:TemplateStorageKey`. Guide: [docs/TEMPLATE_SYNC.md](docs/TEMPLATE_SYNC.md).
+- Route gating covered by `FingerprintTemplateSyncRouteTests`; scanner-side install firmware (Phase C) and hardware validation are still pending.
+- Firmware source `1.6.68` adds the opt-in post-enrollment upload (`TEMPLATE_UPLOAD_ENABLED`): `LoadChar`/`UpChar` with checksum-validated data packets in the checked sensor, the `template_upload` challenge/HMAC adapter, and a verified `stored` receipt. Source `1.6.69` enables it by default (`-DTEMPLATE_UPLOAD_ENABLED=0` compiles it out); upload validated on hardware 2026-12-02 (797-byte protected blob).
+- Firmware source `1.6.70` adds the scanner install loop (`TEMPLATE_INSTALL_ENABLED`, on by default): idle paired scanners periodically `sync`/`fetch`/`DownChar`+`Store`/`confirm` distributed templates with occupancy verification and backoff; `confirm` now also invalidates the scanner's sensor inventory snapshot server-side. Not yet hardware-validated.
+- Added `esp32/registration/` — standalone headless registration-device firmware (ESP32 + AS608 only, serial `SC-PAIR` pairing, auto-polling enrollment + upload, GPIO13 status LED driven by a dedicated task). Shared protocol headers are mirrored into the sketch folder by `sync-shared-headers.ps1` so the Arduino IDE can build it; see [docs/TEMPLATE_SYNC.md](docs/TEMPLATE_SYNC.md).
+- Added migration `053_enrollment_progress.sql` and `POST /api/device/enrollment/progress` (API-key gated, behind `EnrollmentSecurity:EnableOperationApi`): the registration device reports each enrollment stage, and the Teachers fingerprint dialog shows the live scanner status (polled every 4 seconds), auto-refreshing the mappings on completion. Display-only telemetry, never used for authorization.
+- Added distributed fingerprint deletion ("Delete everywhere", migration `054`): the mapping, blob, installs and bindings are removed immediately, every holding scanner is queued to clear the sensor slot through the new `clear` sync action (firmware source `1.6.71`, registration device included), and the slot is released for reuse only after all devices confirm. See [docs/TEMPLATE_SYNC.md](docs/TEMPLATE_SYNC.md).
 
 #### 2026-11-07 — Admin device management and startup settings
 

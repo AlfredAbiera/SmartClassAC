@@ -41,11 +41,15 @@
 .fingerprint-dialog .fingerprint-header h2{margin:0 0 .25rem;overflow-wrap:anywhere}
 .fingerprint-scanner{color:#748197;font-size:.72rem;line-height:1.45}
 .fingerprint-scanner strong{color:#40516b}
-.fingerprint-dialog .fingerprint-feedback{margin:0 0 1rem;padding:.7rem .8rem;color:#405b7f;border:1px solid #d6e7fa;border-radius:var(--smart-radius);background:#f3f8ff}
 .fingerprint-section{margin-bottom:1rem}
 .fingerprint-section-heading{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.5rem}
 .fingerprint-dialog h3{margin:0;color:#34445e;font-size:.82rem;font-weight:750}
 .fingerprint-count{color:#748197;font-size:.7rem;font-weight:750}
+.fingerprint-steps{display:flex;align-items:center;gap:.45rem;margin:0 0 1rem;padding:0;list-style:none}
+.fingerprint-steps li{display:flex;align-items:center;justify-content:center;gap:.35rem;flex:1;min-width:0;color:#8290a3;font-size:.68rem;font-weight:700}
+.fingerprint-steps li span{width:1.55rem;height:1.55rem;flex:0 0 1.55rem;display:grid;place-items:center;color:#718096;border:1px solid #dce5f1;border-radius:50%;background:#f6f8fb}
+.fingerprint-steps li.current{color:#2378e6}
+.fingerprint-steps li.current span{color:#fff;border-color:#2378e6;background:#2378e6}
 .fingerprint-dialog .fingerprint-hint{margin:.4rem 0;color:#748197;font-size:.7rem;line-height:1.45}
 .fingerprint-empty{padding:.8rem;color:#8794a7;border:1px dashed #dce5f1;border-radius:var(--smart-radius);background:#fafcff;font-size:.75rem}
 .fingerprint-item{display:flex;align-items:center;justify-content:space-between;gap:.8rem;margin-top:.5rem;padding:.75rem .85rem;border:1px solid #e4ebf4;border-radius:var(--smart-radius);background:#fafcff}
@@ -70,3 +74,33 @@
 .report-actions{flex-wrap:wrap}.admin-dashboard .report-actions>button{font-size:.78rem}
 .settings-grid .settings-collapsible{display:block;min-height:0;height:fit-content;align-self:start;padding:1rem}.settings-panel-summary{display:flex;align-items:center;justify-content:space-between;gap:1rem;cursor:pointer;list-style:none}.settings-panel-summary::-webkit-details-marker{display:none}.settings-panel-summary>span{display:grid;gap:.22rem}.settings-panel-summary strong{color:#3a485e;font-size:.9rem;font-weight:740}.settings-panel-summary:after{content:"+";color:#748197;font-size:1.2rem;font-weight:500}.settings-collapsible[open]>.settings-panel-summary{margin-bottom:1rem}.settings-collapsible[open]>.settings-panel-summary:after{content:"-"}
 .settings-panel .settings-subsection{margin-top:1rem;padding-top:1rem;border-top:1px solid var(--sc-line)}
+
+.fingerprint-dialog .fingerprint-live-status{margin:1rem 0 .75rem;padding:.75rem .8rem;border:2px solid #4f7df0;border-radius:var(--smart-radius);background:#f3f7ff;box-shadow:0 2px 8px rgba(79,125,240,.12)}
+.fingerprint-dialog .fingerprint-live-current{margin:.45rem 0 .6rem;padding:.6rem .7rem;border-radius:var(--smart-radius);font-size:.85rem;border-left:4px solid #4f7df0;background:#e8f0fe;color:#2c4a86}
+.fingerprint-dialog .fingerprint-live-current.success{background:#e9f9ef;color:#1e6b3a;border-left-color:#2fae5f}
+.fingerprint-dialog .fingerprint-live-current.warning{background:#fff6e5;color:#8a5b00;border-left-color:#e3a008}
+.fingerprint-dialog .fingerprint-live-current.error{background:#fdecec;color:#9f2626;border-left-color:#dd4848}
+.fingerprint-dialog .fingerprint-live-current.idle{background:#f1f3f7;color:#748197;border-left-color:#aab6c8}
+.fingerprint-dialog .fingerprint-live-log{max-height:9rem;overflow-y:auto;border:1px solid #d9e2f0;border-radius:var(--smart-radius);background:#fff;padding:.35rem .55rem;font-size:.72rem}
+.fingerprint-dialog .fingerprint-live-entry{display:flex;gap:.6rem;padding:.22rem 0;border-bottom:1px dashed #edf1f7;color:#40516b}
+.fingerprint-dialog .fingerprint-live-entry:last-child{border-bottom:0}
+.fingerprint-dialog .fingerprint-live-time{font-family:ui-monospace,Consolas,monospace;color:#8b97ab;white-space:nowrap}
+
+.fingerprint-pending-devices{margin:.5rem 0;padding:0;list-style:none;max-height:10rem;overflow-y:auto}
+.fingerprint-pending-devices li{display:flex;align-items:center;gap:.5rem;padding:.3rem 0;border-bottom:1px dashed #edf1f7;color:#40516b;font-size:.78rem}
+.fingerprint-pending-devices li:last-child{border-bottom:0}
+
+.fingerprint-cell{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}
+.enroll-state-badge{display:inline-flex;align-items:center;gap:.32rem;padding:.2rem .6rem;border-radius:999px;font-size:.66rem;font-weight:700;letter-spacing:.02em;white-space:nowrap;line-height:1.3}
+.enroll-state-badge i{font-size:.62rem}
+.enroll-state-badge.pending{background:#fff4dd;color:#9a6700;border:1px solid #f0d9a6}
+.enroll-state-badge.consent{background:#e6f7ec;color:#1d7a43;border:1px solid #bfe6cf}
+.enroll-state-badge.unresolved{background:#fdecec;color:#a32626;border:1px solid #f2c3c3}
+
+.sc-spinner{display:inline-block;width:.95em;height:.95em;border:2px solid rgba(64,91,127,.25);border-top-color:currentColor;border-radius:50%;animation:sc-spin .7s linear infinite;vertical-align:-.12em;flex:none}
+@keyframes sc-spin{to{transform:rotate(360deg)}}
+button .sc-spinner{margin-right:.4rem;border-color:rgba(255,255,255,.35);border-top-color:#fff}
+.secondary-button .sc-spinner,.danger-outline-button .sc-spinner{border-color:rgba(64,91,127,.3);border-top-color:currentColor}
+
+.enroll-state-badge.deleting{background:#fdeeee;color:#a32626;border:1px solid #f2c3c3}
+.enroll-state-badge.deleting .sc-spinner{width:.7em;height:.7em;border-color:rgba(163,38,38,.3);border-top-color:#a32626}

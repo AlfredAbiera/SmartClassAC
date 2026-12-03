@@ -234,6 +234,12 @@ app.MapPost("/api/device/status", async (
             attendanceScanEnabled = result.AttendanceScanEnabled
         });
     }
+    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+    {
+        loggerFactory.CreateLogger("DeviceStatus").LogWarning(
+            "Device status request was canceled for device {DeviceId} before it completed.", request.DeviceId);
+        throw;
+    }
     catch (Exception exception)
     {
         loggerFactory.CreateLogger("DeviceStatus").LogError(exception, "Device status failed for device {DeviceId}", request.DeviceId);
@@ -295,6 +301,8 @@ app.MapPost("/api/device/fingerprint/enroll", async (
 
 app.MapEnrollmentRecoveryRoutes(IsAuthorizedDevice);
 app.MapFingerprintDeletionRoutes(IsAuthorizedDevice);
+app.MapFingerprintTemplateSyncRoutes(IsAuthorizedDevice);
+app.MapEnrollmentProgressRoutes(IsAuthorizedDevice);
 app.MapFacultyOtpRoutes(IsAuthorizedDevice);
 app.MapAttendanceOtpRoutes(IsAuthorizedDevice);
 app.MapFacultyDeviceMenuRoutes(IsAuthorizedDevice);
