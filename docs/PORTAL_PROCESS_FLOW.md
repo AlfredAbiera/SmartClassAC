@@ -188,6 +188,10 @@ remote before confirming **Reconcile**. The scanner claims and sends relative
 one-degree steps; an uncertain claim or completion stops further steps until
 restart and reconciliation. The emitted signal does not confirm AC reception,
 power state, or actual temperature.
+The IR status ages out after two minutes without an IR check-in. The classroom
+scanner checks in from its attendance screen. If the scanner cannot obtain
+an IR challenge, it can retry because no command claim was submitted. An
+uncertain submitted claim or completion still requires restart and reconciliation.
 
 Optional attendance power control uses a separate, default-off v2 protocol.
 After a fresh scanner boot, the admin must also select the AC's physically

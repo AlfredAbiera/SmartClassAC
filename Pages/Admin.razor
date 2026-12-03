@@ -218,11 +218,12 @@
                                     <td>@(room.CurrentTemperature is decimal temperature ? $"{temperature:0.0}°C" : "—")</td>
                                     <td>
                                         <span>@irStatus.Label</span>
-                                        <button type="button" class="text-button" aria-label="More about IR synchronization for @room.Name"
-                                                @onclick="() => irDetailsClassroomId = room.Id">More</button>
+                                        <button type="button" class="table-action" title="More about IR synchronization"
+                                                aria-label="More about IR synchronization for @room.Name"
+                                                @onclick="() => irDetailsClassroomId = room.Id"><i class="fas fa-circle-info" aria-hidden="true"></i></button>
                                     </td>
                                     <td><span class='status-badge @AcStatusBadge(room.AcStatus)'>@AcStatusLabel(room.AcStatus)</span></td>
-                                    <td><button type="button" class="text-button" aria-label="View schedules for @room.Name" @onclick='() => ShowClassroomSchedules(room)'><i class="fas fa-calendar-days"></i>View schedules</button></td>
+                                    <td><button type="button" class="table-action" title="View schedules" aria-label="View schedules for @room.Name" @onclick='() => ShowClassroomSchedules(room)'><i class="fas fa-calendar-days" aria-hidden="true"></i></button></td>
                                     <td class="table-actions"><div class="table-action-group"><button type="button" class="table-action" title="Edit" aria-label="Edit classroom" @onclick='() => EditClassroom(room)'><i class="fas fa-pen"></i></button><button type="button" class="table-action danger" title="Remove" aria-label="Remove classroom" @onclick='() => OpenDelete("classroom", room.Id, room.Name)'><i class="fas fa-trash"></i></button></div></td>
                                 </tr>
                             }
@@ -894,13 +895,13 @@
                             }
                         </div>
                         <div class="fingerprint-actions">
-                            <button type="button" class="secondary-button" disabled="@(preparingEnrollment || fingerprint.IsBlocked)"
+                            <button type="button" class="table-action" disabled="@(preparingEnrollment || fingerprint.IsBlocked)"
                                     title="@(fingerprint.IsBlocked ? "Resolve the blocked slot before editing its label." : "Edit label — correct the named finger without changing the sensor fingerprint.")"
                                     aria-label="Edit label"
-                                    @onclick="() => SelectFingerprintLabel(fingerprint)">Edit label</button>
-                            <button type="button" class="secondary-button" disabled="@(preparingEnrollment || replacementUnavailableReason is not null)"
-                                    title="@replacementUnavailableReason"
-                                    @onclick="() => SelectReplacement(fingerprint, replacementScanner)">Rescan / replace</button>
+                                    @onclick="() => SelectFingerprintLabel(fingerprint)"><i class="fas fa-pen" aria-hidden="true"></i></button>
+                            <button type="button" class="table-action" disabled="@(preparingEnrollment || replacementUnavailableReason is not null)"
+                                    title="@(replacementUnavailableReason ?? "Rescan / replace")" aria-label="Rescan / replace"
+                                    @onclick="() => SelectReplacement(fingerprint, replacementScanner)"><i class="fas fa-arrows-rotate" aria-hidden="true"></i></button>
                             @if (fingerprint.DeletionState == "Pending")
                             {
                                 <button type="button" class="table-action" disabled="@preparingEnrollment"
@@ -1236,7 +1237,7 @@
         {
             { State: "reconcile" } => ("Needs reconciliation", "Verify the AC settings before confirming the scanner’s starting state.", true),
             { State: "inflight" } => ("Command in progress", "The command result is uncertain. Restart and reconcile if it stalls.", false),
-            { RecentlySeen: false } => ("Scanner not seen", "The scanner has not reported recently. The target may still be pending.", false),
+            { RecentlySeen: false } => ("IR report stale", "No IR check-in in the last two minutes. On the scanner, return to the attendance screen. If IR has halted, restart the scanner, then verify the AC settings and reconcile.", false),
             _ when snapshot.Assumed != snapshot.Target => ("Target pending", "The scanner’s assumed temperature differs from the target.", false),
             _ when snapshot.ProtocolVersion == 2 && snapshot.AssumedPower != snapshot.DesiredPower => ("Power pending", "The scanner’s assumed power differs from the attendance request.", false),
             _ => ("Target matched", "The scanner’s assumed temperature matches the portal target.", false)

@@ -3148,7 +3148,8 @@ String extractFacultyResponseBody(const String& json) {
 }
 
 #if AC_IR_ENABLED
-bool requestAcIr(unsigned operation, const char* command, AcIr::Reply& reply, AcIr::Step& step) {
+bool requestAcIr(unsigned operation, const char* command, AcIr::Reply& reply, AcIr::Step& step, bool& submitted) {
+  submitted = false;
   if (operation > 2 || !command || !FacultyMenu::hexToken(acIrBoot, strlen(acIrBoot))) return false;
   #if AC_IR_POWER_ENABLED
   const char* purpose = operation == 0 ? "ac_ir_v2_boot" : operation == 1 ? "ac_ir_v2_claim" : "ac_ir_v2_complete";
@@ -3184,6 +3185,7 @@ bool requestAcIr(unsigned operation, const char* command, AcIr::Reply& reply, Ac
     String payload = String("{\"deviceId\":\"") + deviceId + "\",\"boot\":\"" + acIrBoot +
                      "\",\"command\":\"" + command + "\",\"challenge\":\"" + challengeHex +
                      "\",\"tag\":\"" + tagText + "\"}";
+    submitted = true;
     ok = postFacultyOtpJson(path, payload, response, code, 12000) && code == 200;
     payload = "";
     if (ok) {
@@ -3223,7 +3225,14 @@ void pollAcIr() {
   }
   AcIr::PollOutcome outcome = AcIr::poll(acIrRegistered, acIrHalted,
       [](unsigned operation, const char* command, AcIr::Reply& reply, AcIr::Step& step) {
-        return requestAcIr(operation, command, reply, step);
+        bool submitted = false;
+        if (requestAcIr(operation, command, reply, step, submitted)) return true;
+        if (operation == 1 && !submitted) {
+          // No claim was sent, so this poll is idle and can be tried again.
+          reply = AcIr::Reply::Ready;
+          return true;
+        }
+        return false;
       }, [](bool power, bool increase) {
         acIrSender.sendNEC(power ? 0x08E700FFUL : increase ? 0x08E7A857UL : 0x08E7906FUL, 32, 0);
       });

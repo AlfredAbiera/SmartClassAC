@@ -92,8 +92,8 @@ public sealed class DeviceManagementFilterTests
     {
         var html = await RenderFingerprintDialogAsync(replacementEnabled: true);
 
-        Assert.Equal(2, Regex.Matches(html, @">Edit label</button>").Count);
-        var rescanButtons = Regex.Matches(html, @"<button\b[^>]*>Rescan / replace</button>");
+        Assert.Equal(2, Regex.Matches(html, @"<button\b[^>]*aria-label=""Edit label""[^>]*><i class=""fas fa-pen"" aria-hidden").Count);
+        var rescanButtons = Regex.Matches(html, @"<button\b[^>]*aria-label=""Rescan / replace""[^>]*><i class=""fas fa-arrows-rotate"" aria-hidden");
         Assert.Equal(2, rescanButtons.Count);
         Assert.All(rescanButtons.Cast<Match>(), button => Assert.DoesNotContain("disabled", button.Value));
         Assert.Contains("Both fingerprint slots are filled.", html);
@@ -105,12 +105,12 @@ public sealed class DeviceManagementFilterTests
     {
         var html = await RenderFingerprintDialogAsync(replacementEnabled: false);
 
-        var rescanButtons = Regex.Matches(html, @"<button\b[^>]*>Rescan / replace</button>");
+        var rescanButtons = Regex.Matches(html, @"<button\b[^>]*aria-label=""Rescan / replace""[^>]*><i class=""fas fa-arrows-rotate"" aria-hidden");
         Assert.Equal(2, rescanButtons.Count);
         Assert.All(rescanButtons.Cast<Match>(), button => Assert.Contains("disabled", button.Value));
         Assert.Contains("Same-slot replacement is disabled in the portal configuration.", html);
         Assert.Contains("EnableReplacementWriteClaimApi", html);
-        Assert.Equal(2, Regex.Matches(html, @">Edit label</button>").Count);
+        Assert.Equal(2, Regex.Matches(html, @"<button\b[^>]*aria-label=""Edit label""[^>]*><i class=""fas fa-pen"" aria-hidden").Count);
     }
 
     [Fact]
@@ -118,7 +118,7 @@ public sealed class DeviceManagementFilterTests
     {
         var html = await RenderFingerprintDialogAsync(replacementEnabled: true, boundDeviceId: "1000000002");
 
-        var rescanButtons = Regex.Matches(html, @"<button\b[^>]*>Rescan / replace</button>");
+        var rescanButtons = Regex.Matches(html, @"<button\b[^>]*aria-label=""Rescan / replace""[^>]*><i class=""fas fa-arrows-rotate"" aria-hidden");
         Assert.Equal(2, rescanButtons.Count);
         Assert.All(rescanButtons.Cast<Match>(), button => Assert.Contains("disabled", button.Value));
         Assert.Contains("Select the bound scanner 1000000002 as the enrollment scanner under Devices.", html);
@@ -128,7 +128,7 @@ public sealed class DeviceManagementFilterTests
     public async Task DistributedRescanWorksWithUnassignedRegistrationScanner()
     {
         var html = await RenderFingerprintDialogAsync(replacementEnabled: false, boundDeviceId: "1000000002", distributionEnabled: true);
-        var rescanButtons = Regex.Matches(html, @"<button\b[^>]*>Rescan / replace</button>");
+        var rescanButtons = Regex.Matches(html, @"<button\b[^>]*aria-label=""Rescan / replace""[^>]*><i class=""fas fa-arrows-rotate"" aria-hidden");
         Assert.Equal(2, rescanButtons.Count);
         Assert.All(rescanButtons.Cast<Match>(), button => Assert.DoesNotContain("disabled", button.Value));
     }
@@ -151,7 +151,11 @@ public sealed class DeviceManagementFilterTests
 
         Assert.Contains(">Current Temp</th>", html);
         Assert.Contains(">IR Synchronization</th>", html);
-        Assert.Contains(">More</button>", html);
+        Assert.Contains("aria-label=\"More about IR synchronization for Room Alpha\"", html);
+        Assert.Contains("fa-circle-info", html);
+        Assert.Contains("aria-label=\"View schedules for Room Alpha\"", html);
+        Assert.DoesNotContain(">View schedules</button>", html);
+        Assert.DoesNotContain(">More</button>", html);
         Assert.Contains("Needs reconciliation", html);
         Assert.DoesNotContain(">Reconcile</button>", html);
         Assert.DoesNotContain("Attendance power requested", html);
