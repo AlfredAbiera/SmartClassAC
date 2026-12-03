@@ -121,11 +121,16 @@ internal sealed class FacultyDeviceAcStore(IConfiguration configuration)
                 {
                     conflict.Transaction = transaction;
                     conflict.CommandText = """
-                        SELECT id
-                        FROM class_schedules
-                        WHERE id <> @schedule AND schedule_date = @date
-                          AND (teacher_account_id = @teacher OR classroom_id = @classroom)
-                          AND start_time < @extendedEnd AND end_time > @scheduleEnd
+                        SELECT s.id
+                        FROM class_schedules s
+                        WHERE s.id <> @schedule AND s.schedule_date = @date
+                          AND (s.teacher_account_id = @teacher OR s.classroom_id = @classroom)
+                          AND s.start_time < @extendedEnd
+                          AND ADDTIME(s.end_time, SEC_TO_TIME(COALESCE(
+                              (SELECT MAX(a.class_extension_minutes) FROM attendance_logs a
+                               WHERE a.class_schedule_id = s.id AND a.status = 'Active' AND a.time_out_utc IS NULL),
+                              0) * 60)) > @scheduleEnd
+                          AND NOT EXISTS (SELECT 1 FROM class_schedules replacement WHERE replacement.replaces_schedule_id = s.id)
                         LIMIT 1
                         FOR UPDATE;
                         """;

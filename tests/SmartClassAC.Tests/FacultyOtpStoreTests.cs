@@ -991,7 +991,21 @@ public sealed class FacultyOtpStoreTests
             await Execute(connection, "UPDATE class_schedules SET teacher_account_id = 2, classroom_id = 1 WHERE id = 2;");
             Assert.Equal(FacultyClassExtensionResult.ScheduleConflict,
                 await extensions.ExtendAsync(device, token, secret, date, time));
-            await Execute(connection, "UPDATE class_schedules SET start_time = '10:30:00' WHERE id = 2;");
+            await Execute(connection, """
+                UPDATE class_schedules SET start_time = '08:30:00', end_time = '09:50:00' WHERE id = 2;
+                INSERT INTO attendance_logs (class_schedule_id, teacher_account_id, classroom_id, status, class_extension_minutes)
+                VALUES (2, 2, 1, 'Active', 30);
+                """);
+            Assert.Equal(FacultyClassExtensionResult.ScheduleConflict,
+                await extensions.ExtendAsync(device, token, secret, date, time));
+            await Execute(connection, """
+                UPDATE attendance_logs SET status = 'Completed', time_out_utc = UTC_TIMESTAMP(6) WHERE class_schedule_id = 2;
+                UPDATE class_schedules SET start_time = '10:20:00', end_time = '11:00:00' WHERE id = 2;
+                INSERT INTO class_schedules
+                    (id, teacher_account_id, classroom_id, classroom_name, subject_name, schedule_date,
+                     start_time, end_time, schedule_kind, replaces_schedule_id)
+                VALUES (3, 2, 1, 'Room A', 'Makeup', '2026-03-01', '10:30:00', '11:00:00', 'Makeup', 2);
+                """);
             Assert.Equal(FacultyClassExtensionResult.Extended,
                 await extensions.ExtendAsync(device, token, secret, date, time));
             Assert.Equal(FacultyClassExtensionResult.AlreadyExtended,
