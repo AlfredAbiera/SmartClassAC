@@ -51,6 +51,20 @@ function Wait-RetirementLine($serial, [string]$prefix, [int]$seconds) {
     throw 'USB retirement response timed out. Do not pair or erase storage; reconnect and investigate.'
 }
 
+function Confirm-RetirementIdentity([string]$Info, [string]$RequestedId, [string]$PortalUrl, [string]$ScannerPort) {
+    if ($Info -cnotmatch '^SC-RETIRE-INFO 1 ([0-9]{1,23}|unpaired) (\S+)$') {
+        throw "The scanner on $ScannerPort returned an unsupported retirement response. No erase command was sent."
+    }
+    $reportedId = $Matches[1]
+    $reportedUrl = $Matches[2]
+    if ($reportedId -cne $RequestedId) {
+        throw "The scanner on $ScannerPort reports '$reportedId'; retirement requested '$RequestedId'. Check the board and COM port. No erase command was sent."
+    }
+    if ($reportedUrl -cne $PortalUrl) {
+        throw "The scanner reports portal '$reportedUrl'; retirement expected '$PortalUrl'. Verify the original portal and its database, then use the exact scanner URL. No erase command was sent."
+    }
+}
+
 Write-Warning "DESTRUCTIVE: this will erase ALL sensor fingerprints and remove the old scanner key and ID ($OldDeviceId)."
 Write-Output "Confirm that database $DatabaseName belongs to $ExpectedPortalUrl. Stop other operators from changing device records during retirement."
 Write-Output 'This tool is only for a deleted old device record, on a trusted local USB connection. It does not migrate templates or delete portal data.'
@@ -71,9 +85,7 @@ try {
             if ($_.Exception.Message -notlike 'USB retirement response timed out*') { throw }
         }
     }
-    if ($info -cne "SC-RETIRE-INFO 1 $OldDeviceId $ExpectedPortalUrl") {
-        throw 'Scanner identity or portal URL mismatch. No erase command was sent.'
-    }
+    Confirm-RetirementIdentity $info $OldDeviceId $ExpectedPortalUrl $Port
     Confirm-DeletedDevice
     $serial.Write("SC-RETIRE-ERASE $OldDeviceId`n")
     $reply = Wait-RetirementLine $serial 'SC-RETIRE-OK ' 90

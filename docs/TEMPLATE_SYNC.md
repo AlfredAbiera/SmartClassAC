@@ -186,6 +186,9 @@ Behavior and limits:
 - Pairing and provisioning happen over USB serial: `SC-PAIR <adminPin>
   <pairingCode>` (115200 baud, newline ending), then the standard
   `scripts\provision-enrollment-key.ps1` (same `SC-KEY` protocol).
+  Wait for `Paired as device ...`, then send `SC-KEY-INFO`. The numeric ID
+  in `SC-KEY-INFO 1 <deviceId>` must match the selected portal device.
+  Close Serial Monitor before running the provisioner on that COM port.
 - Once the portal selects it as the enrollment scanner and an administrator
   authorizes an enrollment, the device picks the operation up within five
   seconds; the LED turns solid and Serial prints the capture prompts

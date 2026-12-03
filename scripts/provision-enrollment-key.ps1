@@ -22,6 +22,19 @@ function Wait-ProtocolLine($serial, [string]$prefix, [int]$seconds) {
     throw "Timed out waiting for $prefix. Check the port and scanner firmware."
 }
 
+function Confirm-ScannerIdentity([string]$Info, [string]$RequestedDeviceId, [string]$ScannerPort) {
+    if ($Info -ceq 'SC-KEY-INFO 1 unpaired') {
+        throw "The scanner on $ScannerPort reports that it is unpaired. Pair it in the portal first, then retry. No key was sent."
+    }
+    if ($Info -cnotmatch '^SC-KEY-INFO 1 ([0-9]{1,23})$') {
+        throw "The scanner on $ScannerPort returned an unsupported provisioning response. Check the scanner firmware. No key was sent."
+    }
+    $reportedDeviceId = $Matches[1]
+    if ($reportedDeviceId -cne $RequestedDeviceId) {
+        throw "The scanner on $ScannerPort reports device ID $reportedDeviceId, but the requested ID is $RequestedDeviceId. Check the USB port and the device record in the portal. No key was sent."
+    }
+}
+
 $serial = New-Object System.IO.Ports.SerialPort $Port,115200,None,8,one
 $serial.ReadTimeout = 1000
 $serial.WriteTimeout = 10000
@@ -42,9 +55,7 @@ try {
         }
     }
     if (-not $found) { throw 'No compatible scanner responded. No key was sent.' }
-    if ($info -cne "SC-KEY-INFO 1 $DeviceId") {
-        throw 'Scanner ID does not match the requested device, or scanner is unpaired. No key was sent.'
-    }
+    Confirm-ScannerIdentity $info $DeviceId $Port
 
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = 'dotnet'
