@@ -21,11 +21,13 @@ internal sealed class FacultyOtpStore
     private const int SessionLifetimeSeconds = 300;
     private const int MaxAttempts = 5;
     private readonly string _connectionString;
+    private readonly ILogger? _logger;
 
-    public FacultyOtpStore(IConfiguration configuration)
+    public FacultyOtpStore(IConfiguration configuration, ILogger? logger = null)
     {
         _connectionString = configuration.GetConnectionString("SmartClassMariaDb")
             ?? throw new InvalidOperationException("Set ConnectionStrings:SmartClassMariaDb before using Faculty OTP.");
+        _logger = logger;
     }
 
     public async Task<FacultyOtpReservation?> ReserveAsync(
@@ -57,7 +59,11 @@ internal sealed class FacultyOtpStore
         await connection.OpenAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         var device = await LockDeviceAsync(connection, transaction, deviceId, cancellationToken);
-        if (device is null) return null;
+        if (device is null)
+        {
+            _logger?.LogInformation("Faculty OTP not sent: the scanner is unknown, inactive, or unpaired.");
+            return null;
+        }
         await using (var cleanup = connection.CreateCommand())
         {
             cleanup.Transaction = transaction;
@@ -88,6 +94,7 @@ internal sealed class FacultyOtpStore
         if (!deviceAllowed)
         {
             await transaction.CommitAsync(cancellationToken);
+            _logger?.LogInformation("Faculty OTP not sent: the scanner reached its request limit.");
             return null;
         }
         long? teacherId = null;
@@ -114,12 +121,14 @@ internal sealed class FacultyOtpStore
         if (!phoneAllowed)
         {
             await transaction.CommitAsync(cancellationToken);
+            _logger?.LogInformation("Faculty OTP not sent: the recipient reached the request limit.");
             return null;
         }
 
         if (teacherId is null || !ValidPhone(phone))
         {
             await transaction.CommitAsync(cancellationToken);
+            _logger?.LogInformation("Faculty OTP not sent: no active teacher with a valid, verified mobile number matched the login.");
             return null;
         }
 

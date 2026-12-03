@@ -82,12 +82,19 @@ internal sealed class FacultyOtpProtocol(IConfiguration configuration, GsmSmsTra
         {
             master = ReadKey(configuration["EnrollmentSecurity:MasterKey"], "EnrollmentSecurity:MasterKey");
             deviceKey = await new EnrollmentDeviceCredentialStore(configuration).LoadAsync(request.DeviceId!, master, cancellationToken);
-            if (deviceKey is null) return null;
+            if (deviceKey is null)
+            {
+                logger.LogInformation("Faculty OTP request rejected: no enrollment key is available for the scanner.");
+                return null;
+            }
             var body = Encoding.ASCII.GetBytes(request.Value + "\n");
             if (!await new EnrollmentChallengeStore(configuration).VerifyAndConsumeAsync(
                 request.DeviceId!, operation, deviceKey, challenge, body, tag, cancellationToken))
+            {
+                logger.LogInformation("Faculty OTP request rejected: the scanner signature or challenge could not be verified.");
                 return null;
-            var store = new FacultyOtpStore(configuration);
+            }
+            var store = new FacultyOtpStore(configuration, logger);
             string status;
             if (issuing)
             {
@@ -96,6 +103,8 @@ internal sealed class FacultyOtpProtocol(IConfiguration configuration, GsmSmsTra
                 if (result.Result == FacultyOtpIssueResult.DeliveryFailed)
                     logger.LogWarning("Faculty OTP issuance failed: modem result {TransportResult}; reservation updated {ReservationUpdated}.",
                         result.TransportResult, result.ReservationUpdated);
+                else if (result.Result == FacultyOtpIssueResult.Issued)
+                    logger.LogInformation("Faculty OTP SMS accepted by the modem.");
                 status = "processed";
             }
             else
