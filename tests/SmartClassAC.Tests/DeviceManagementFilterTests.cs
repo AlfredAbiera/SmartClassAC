@@ -124,7 +124,47 @@ public sealed class DeviceManagementFilterTests
         Assert.Contains("Select the bound scanner 1000000002 as the enrollment scanner under Devices.", html);
     }
 
-    private static async Task<string> RenderFingerprintDialogAsync(bool replacementEnabled, string boundDeviceId = "1000000001")
+    [Fact]
+    public async Task DistributedRescanWorksWithUnassignedRegistrationScanner()
+    {
+        var html = await RenderFingerprintDialogAsync(replacementEnabled: false, boundDeviceId: "1000000002", distributionEnabled: true);
+        var rescanButtons = Regex.Matches(html, @"<button\b[^>]*>Rescan / replace</button>");
+        Assert.Equal(2, rescanButtons.Count);
+        Assert.All(rescanButtons.Cast<Match>(), button => Assert.DoesNotContain("disabled", button.Value));
+    }
+
+    [Fact]
+    public async Task ClassroomsShowsTemperatureAndIrSynchronizationTogether()
+    {
+        var page = CreatePage();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["AcIr:EnableDeviceApi"] = "true",
+            ["AcIr:EnablePowerToggle"] = "true"
+        }).Build();
+        typeof(Admin).GetProperty("Configuration", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, configuration);
+        SetField(page, "active", "classrooms");
+        SetField(page, "classrooms", new List<ClassroomEntry> { new(1, "Room Alpha", 24, 29, "Idle", true) });
+        SetField(page, "irSnapshots", new[] { new AcIrAdminSnapshot("1000000001", 1, 24, null, "reconcile", "", true, null, 2, false) });
+
+        var html = await RenderAdminAsync(page);
+
+        Assert.Contains(">Current Temp</th>", html);
+        Assert.Contains(">IR Synchronization</th>", html);
+        Assert.Contains(">More</button>", html);
+        Assert.Contains("Needs reconciliation", html);
+        Assert.DoesNotContain(">Reconcile</button>", html);
+        Assert.DoesNotContain("Attendance power requested", html);
+        Assert.Contains("Recent temperature events", html);
+        Assert.DoesNotContain(">Monitor</button>", html);
+
+        SetField(page, "irDetailsClassroomId", 1L);
+        var details = await RenderAdminAsync(page);
+        Assert.Contains(">Reconcile</button>", details);
+        Assert.Contains("Attendance power requested", details);
+    }
+
+    private static Task<string> RenderFingerprintDialogAsync(bool replacementEnabled, string boundDeviceId = "1000000001", bool distributionEnabled = false)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -132,7 +172,9 @@ public sealed class DeviceManagementFilterTests
             ["EnrollmentSecurity:EnableReplacementOperationApi"] = "true",
             ["EnrollmentSecurity:EnableReplacementGuardReserveApi"] = "true",
             ["EnrollmentSecurity:EnableReplacementWriteClaimApi"] = "true",
-            ["EnrollmentSecurity:EnableReplacementFinishApi"] = "true"
+            ["EnrollmentSecurity:EnableReplacementFinishApi"] = "true",
+            ["EnrollmentSecurity:EnableTemplateDistribution"] = distributionEnabled.ToString(),
+            ["EnrollmentSecurity:EnableTemplateUpload"] = distributionEnabled.ToString()
         }).Build();
         var page = new Admin();
         typeof(Admin).GetProperty("Configuration", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(page, configuration);
@@ -145,8 +187,13 @@ public sealed class DeviceManagementFilterTests
         });
         SetField(page, "biometricDevices", new List<BiometricDeviceEntry>
         {
-            new(1, 1, "Room", "1000000001", "Device 1", true, 22, 30, true, true, null, true, true)
+            new(1, distributionEnabled ? null : 1, distributionEnabled ? null : "Room", "1000000001", "Device 1", true, 22, 30, true, true, null, true, true)
         });
+        return RenderAdminAsync(page);
+    }
+
+    private static async Task<string> RenderAdminAsync(Admin page)
+    {
         var render = typeof(Admin).GetMethod("BuildRenderTree", BindingFlags.Instance | BindingFlags.NonPublic)!;
         RenderFragment dialog = builder => render.Invoke(page, new object[] { builder });
         using var services = new ServiceCollection().AddLogging().BuildServiceProvider();

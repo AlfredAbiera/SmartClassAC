@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Components.Server.ProtectedBrowserStorage;
 using Microsoft.Extensions.Options;
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
+using System.Security.Cryptography;
 
 namespace SmartClassAC.Services;
 
@@ -11,18 +12,23 @@ public sealed class AuthService : IAuthService
     private readonly IUserAccountRepository _accounts;
     private readonly PasswordHasher _passwordHasher;
     private readonly DefaultAdminOptions _defaultAdmin;
-    private readonly PasswordResetOptions _passwordReset;
     private readonly LoginAttemptLimiter _loginAttemptLimiter;
     private readonly SchoolTimeOptions _schoolTime;
     private readonly IConfiguration? _configuration;
     private readonly IServiceProvider? _services;
     private AuthenticatedUser? _currentUser;
+    private PasswordResetChallenge? _passwordResetChallenge;
+
+    private sealed record PasswordResetChallenge(string Code, string Token, DateTimeOffset ExpiresUtc)
+    {
+        public int FailedAttempts { get; set; }
+        public bool Verified { get; set; }
+    }
 
     public AuthService(
         IUserAccountRepository accounts,
         PasswordHasher passwordHasher,
         IOptions<DefaultAdminOptions> defaultAdmin,
-        IOptions<PasswordResetOptions> passwordReset,
         LoginAttemptLimiter loginAttemptLimiter,
         IOptions<SchoolTimeOptions> schoolTime,
         IConfiguration? configuration = null,
@@ -31,7 +37,6 @@ public sealed class AuthService : IAuthService
         _accounts = accounts;
         _passwordHasher = passwordHasher;
         _defaultAdmin = defaultAdmin.Value;
-        _passwordReset = passwordReset.Value;
         _loginAttemptLimiter = loginAttemptLimiter;
         _schoolTime = schoolTime.Value;
         _configuration = configuration;
@@ -101,34 +106,90 @@ public sealed class AuthService : IAuthService
             return OperationResult.Failure(MobilePhones.RequirementMessage);
         }
 
-        if (!Uri.TryCreate(_passwordReset.PublicBaseUrl, UriKind.Absolute, out var publicBaseUrl) ||
-            publicBaseUrl.Scheme is not ("http" or "https"))
+        const string rateLimitKey = "smartclass:password-recovery";
+        if (_loginAttemptLimiter.IsBlocked(rateLimitKey))
         {
-            return OperationResult.Failure("Password reset is not configured. Set PasswordReset:PublicBaseUrl in User Secrets.");
+            return OperationResult.Failure("Too many recovery requests. Try again in a few minutes.");
         }
+        _loginAttemptLimiter.RecordFailure(rateLimitKey);
+        _passwordResetChallenge = null;
 
-        var delivery = await _accounts.CreatePasswordResetAsync(MobilePhones.Normalize(phone), DateTimeOffset.UtcNow.AddMinutes(15));
+        var expiresUtc = DateTimeOffset.UtcNow.AddMinutes(5);
+        var delivery = await _accounts.CreatePasswordResetAsync(MobilePhones.Normalize(phone), expiresUtc);
         if (delivery is null)
         {
             return OperationResult.Success();
         }
 
-        var resetUrl = $"{publicBaseUrl.ToString().TrimEnd('/')}/reset-password?token={Uri.EscapeDataString(delivery.RawToken)}";
         if (_services is null)
         {
-            return OperationResult.Failure("SMS recovery service is unavailable.");
+            return OperationResult.Success();
         }
 
+        var code = RandomNumberGenerator.GetInt32(1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
         var settings = await _services.GetRequiredService<GsmModemSettingsStore>().GetAsync();
         var result = await _services.GetRequiredService<GsmSmsTransport>()
-            .SendPasswordResetAsync(settings, delivery.Phone, resetUrl);
-        return result switch
+            .SendOtpAsync(settings, delivery.Phone, code);
+        if (result is GsmSmsResult.Accepted or GsmSmsResult.DeliveryUnknown)
+            _passwordResetChallenge = new(code, delivery.RawToken, expiresUtc);
+        else
+            _services.GetService<ILogger<AuthService>>()?.LogWarning("Password recovery SMS submission returned {Result}.", result);
+
+        return OperationResult.Success();
+    }
+
+    public OperationResult VerifyPasswordResetCode(string code)
+    {
+        if (_passwordResetChallenge is { Verified: false, FailedAttempts: < 5 } challenge &&
+            challenge.ExpiresUtc > DateTimeOffset.UtcNow)
         {
-            GsmSmsResult.Accepted => OperationResult.Success(),
-            GsmSmsResult.DeliveryUnknown => OperationResult.Failure("SMS delivery is uncertain. Check the phone before requesting another reset link."),
-            GsmSmsResult.NotConfigured => OperationResult.Failure("SMS recovery is not configured. Contact the system administrator."),
-            _ => OperationResult.Failure("The reset link could not be sent by SMS. Check the modem and try again.")
-        };
+            if (string.Equals(challenge.Code, code, StringComparison.Ordinal))
+            {
+                challenge.Verified = true;
+                return OperationResult.Success();
+            }
+            challenge.FailedAttempts++;
+        }
+        return OperationResult.Failure("The code is invalid or expired. If needed, request a new code.");
+    }
+
+    public async Task<OperationResult> CompletePasswordResetAsync(string newPassword, string confirmPassword)
+    {
+        if (_passwordResetChallenge is not { Verified: true } challenge || challenge.ExpiresUtc <= DateTimeOffset.UtcNow)
+            return OperationResult.Failure("Your verification expired. Request a new code.");
+
+        var result = await ResetPasswordAsync(challenge.Token, newPassword, confirmPassword);
+        if (result.Succeeded)
+            _passwordResetChallenge = null;
+        return result;
+    }
+
+    public Task<string?> GetAdminRecoveryPhoneAsync() =>
+        _currentUser is { Role: UserRole.Admin, IsDefaultAdmin: true } admin
+            ? _accounts.GetAdminRecoveryPhoneAsync(admin.Id)
+            : Task.FromResult<string?>(null);
+
+    public async Task<OperationResult> UpdateAdminRecoveryPhoneAsync(string phone, string currentPassword)
+    {
+        if (_currentUser is not { Role: UserRole.Admin, IsDefaultAdmin: true } admin)
+            return OperationResult.Failure("Only the default administrator can change the recovery mobile number.");
+        if (!MobilePhones.IsValid(phone))
+            return OperationResult.Failure(MobilePhones.RequirementMessage);
+
+        var rateLimitKey = $"smartclass:recovery-number:{admin.Id}";
+        if (_loginAttemptLimiter.IsBlocked(rateLimitKey))
+            return OperationResult.Failure("Too many unsuccessful attempts. Try again in a few minutes.");
+
+        var account = await _accounts.FindByIdAsync(admin.Id);
+        if (account is not { Role: UserRole.Admin, IsDefaultAdmin: true } ||
+            !_passwordHasher.Verify(currentPassword, account.PasswordHash))
+        {
+            _loginAttemptLimiter.RecordFailure(rateLimitKey);
+            return OperationResult.Failure("The current administrator password is incorrect.");
+        }
+
+        _loginAttemptLimiter.RecordSuccess(rateLimitKey);
+        return await _accounts.UpdateAdminRecoveryPhoneAsync(admin.Id, MobilePhones.Normalize(phone), account.PasswordHash);
     }
 
     public async Task<OperationResult> ResetPasswordAsync(string token, string newPassword, string confirmPassword)
@@ -150,7 +211,7 @@ public sealed class AuthService : IAuthService
 
         return await _accounts.ResetPasswordAsync(token, _passwordHasher.Hash(newPassword))
             ? OperationResult.Success()
-            : OperationResult.Failure("This reset link is invalid, expired, or has already been used.");
+            : OperationResult.Failure("This recovery request is invalid, expired, or has already been used. Request a new code.");
     }
 
     public async Task<OperationResult> CompleteInitialAdminSetupAsync(string phone)
@@ -290,7 +351,7 @@ public sealed class AuthService : IAuthService
         if (!validation.Succeeded) return validation;
 
         string? passwordHash = null;
-        if (!string.IsNullOrWhiteSpace(request.NewPassword))
+        if (!string.IsNullOrEmpty(request.NewPassword))
         {
             passwordHash = _passwordHasher.Hash(request.NewPassword);
         }
@@ -525,6 +586,12 @@ public sealed class AuthService : IAuthService
         return authorization is not null
             ? authorization
             : await _accounts.SetSemesterActiveAsync(semesterId, isActive);
+    }
+
+    public async Task<OperationResult> DeleteSemesterAsync(long semesterId)
+    {
+        var authorization = RequireAdmin();
+        return authorization ?? await _accounts.DeleteSemesterAsync(semesterId);
     }
 
     public Task<IReadOnlyList<TeacherSemesterEntry>> GetTeacherSemestersAsync(long? semesterId = null) =>

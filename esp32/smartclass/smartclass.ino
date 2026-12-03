@@ -265,6 +265,7 @@ struct BackgroundRequest {
 
 struct BackgroundResult {
   BackgroundRequest request;
+  float currentTemperature;
   String body;
   int code;
   bool received;
@@ -1801,6 +1802,15 @@ void runBuzzerMelody(void*) {
   }
 }
 
+String buildRoomStatusPayload(const char* id, float temperature) {
+  String payload = String("{\"deviceId\":\"") + id + "\"";
+  if (isfinite(temperature)) {
+    payload += ",\"currentTemperature\":";
+    payload += String(temperature, 1);
+  }
+  return payload + "}";
+}
+
 void executeBackgroundPoll(BackgroundResult& result) {
   result.body = "";
   result.code = -1;
@@ -1811,6 +1821,7 @@ void executeBackgroundPoll(BackgroundResult& result) {
   } else {
     String payload = String("{\"deviceId\":\"") + result.request.device + "\"}";
     if (result.request.kind == BackgroundPoll::Kind::Status) {
+      payload = buildRoomStatusPayload(result.request.device, result.currentTemperature);
       result.received = httpPostJson("/api/device/status", payload, result.body, result.code, false);
     } else {
       result.received = postFacultyOtpJson("/api/device/buzzer/v2", payload, result.body, result.code, 4000);
@@ -1834,6 +1845,10 @@ void runBackgroundPoll(void*) {
 void scheduleBackgroundPoll(BackgroundPoll::Kind kind, bool restore) {
   if (backgroundBusy) return;
   backgroundResult.request.kind = kind;
+  // Sample on the loop task so the LCD and network worker never access the DHT concurrently.
+  if (kind == BackgroundPoll::Kind::Status) {
+    backgroundResult.currentTemperature = dht.readTemperature();
+  }
   backgroundResult.request.connectionGeneration = connectionGeneration;
   backgroundResult.request.stateGeneration = kind == BackgroundPoll::Kind::Health ? healthGeneration : statusGeneration;
   backgroundResult.request.pairingGeneration = pairingGeneration;
@@ -4194,7 +4209,7 @@ bool applyRoomStatusFromServer(bool announce) {
   }
   String responseBody;
   int httpCode = -1;
-  String payload = String("{\"deviceId\":\"") + deviceId + "\"}";
+  String payload = buildRoomStatusPayload(deviceId, dht.readTemperature());
   // Boot/STATUS restore may update reachability; quiet periodic sync must not.
   bool received = httpPostJson("/api/device/status", payload, responseBody, httpCode, announce);
   return applyRoomStatusResponse(announce, received, httpCode, responseBody);

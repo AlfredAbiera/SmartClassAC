@@ -184,10 +184,10 @@ public sealed class DemoDataSeeder
 
     private static readonly CreateClassroomRequest[] DemoClassrooms =
     {
-        new("Room 101", 40, 24),
-        new("Room 202", 35, 22),
-        new("Science Lab", 28, 20),
-        new("Computer Lab", 30, 23)
+        new("Room 101", TargetTemperature: 24),
+        new("Room 202", TargetTemperature: 22),
+        new("Science Lab", TargetTemperature: 20),
+        new("Computer Lab", TargetTemperature: 23)
     };
 
     private static readonly CreateTeacherRequest[] DemoTeachers =

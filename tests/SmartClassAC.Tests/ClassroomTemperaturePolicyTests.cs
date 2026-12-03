@@ -50,7 +50,14 @@ public sealed class ClassroomTemperaturePolicyTests
             Assert.False((await repository.SetTemperatureAsync(1, new SetTemperatureRequest(1, 22, "TargetSet"))).Succeeded);
             await Execute(connection, "INSERT INTO attendance_logs (teacher_account_id, classroom_id) VALUES (1, 1);");
             Assert.False((await repository.SetTemperatureAsync(1, new SetTemperatureRequest(1, 21, "TargetSet"))).Succeeded);
-            await Execute(connection, "UPDATE classrooms SET current_temperature = 27.5 WHERE id = 1;");
+            await Execute(connection, """
+                INSERT INTO biometric_devices (device_id, display_name, classroom_id, is_active, paired_at)
+                VALUES ('1000000001', 'Classroom scanner', 1, TRUE, UTC_TIMESTAMP(6));
+                """);
+            var today = DateOnly.FromDateTime(DateTime.Today);
+            Assert.True((await repository.GetDeviceRoomStatusAsync("1000000001", today, TimeOnly.MinValue, currentTemperature: 27.5m)).Ok);
+            Assert.True((await repository.GetDeviceRoomStatusAsync("1000000001", today, TimeOnly.MinValue)).Ok);
+            Assert.True((await repository.GetDeviceRoomStatusAsync("1000000001", today, TimeOnly.MinValue, currentTemperature: 99m)).Ok);
             Assert.True((await repository.SetTemperatureAsync(1, new SetTemperatureRequest(1, 22, "TargetSet"))).Succeeded);
             Assert.Equal(27.5m, (await repository.GetClassroomsAsync()).Single(room => room.Id == 1).CurrentTemperature);
             Assert.False((await repository.SetTemperatureAsync(2, new SetTemperatureRequest(1, 22, "TargetSet"))).Succeeded);

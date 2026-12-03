@@ -25,9 +25,9 @@ internal static class TeacherAccountValidation
             return OperationResult.Failure("Enter the teacher's name and username.");
         if (!string.IsNullOrWhiteSpace(email) && !new EmailAddressAttribute().IsValid(email.Trim()))
             return OperationResult.Failure("Enter a valid school email address, or leave it blank.");
-        if (!MobilePhones.IsValid(phone))
+        if (!string.IsNullOrWhiteSpace(phone) && !MobilePhones.IsValid(phone))
             return OperationResult.Failure(MobilePhones.RequirementMessage);
-        if ((passwordRequired || !string.IsNullOrWhiteSpace(password)) &&
+        if ((passwordRequired || !string.IsNullOrEmpty(password)) &&
             (password is null || !PasswordPolicy.MeetsRequirements(password)))
             return OperationResult.Failure(PasswordPolicy.RequirementMessage);
         if (!string.IsNullOrWhiteSpace(devicePin) && !DevicePinCodes.IsValid(DevicePinCodes.Normalize(devicePin)))

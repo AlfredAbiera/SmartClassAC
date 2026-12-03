@@ -107,7 +107,7 @@ internal sealed class CsvImportService(IAuthService auth)
         if (activeText.Length > 0 && !bool.TryParse(activeText, out _))
             return OperationResult.Failure("Active must be true or false.");
         return await auth.CreateSemesterAsync(new CreateSemesterRequest(row.Get("name"), start, end,
-            activeText.Length == 0 || bool.Parse(activeText)));
+            activeText.Length != 0 && bool.Parse(activeText)));
     }
 
     private static (CreateScheduleRequest? Request, string? Error) ParseSchedule(Row row,

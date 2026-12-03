@@ -1,0 +1,76 @@
+@inject IAuthService AuthService
+
+@if (isAdmin)
+{
+    <details class="panel settings-panel settings-collapsible">
+        <summary class="settings-panel-summary"><strong>Recovery mobile number</strong></summary>
+        <div class="settings-panel-body">
+            <p class="form-help">Forgot Password sends a verification code to this number.</p>
+            @if (message is not null)
+            {
+                <p role="status">@message</p>
+            }
+            <form class="form-stack" @onsubmit="SaveAsync" @onsubmit:preventDefault="true">
+                <label>
+                    SMS number
+                    <input type="tel" autocomplete="tel" inputmode="numeric" maxlength="11"
+                           pattern="09[0-9]{9}" placeholder="09xxxxxxxxx" @bind="phone" required />
+                </label>
+                <label>
+                    Current password
+                    <input type="password" autocomplete="current-password" @bind="password" required />
+                </label>
+                <div class="dialog-actions">
+                    <button type="submit" class="primary-button" disabled="@busy">Save recovery number</button>
+                </div>
+            </form>
+        </div>
+    </details>
+}
+
+@code {
+    private bool isAdmin;
+    private bool busy;
+    private string phone = string.Empty;
+    private string password = string.Empty;
+    private string? message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        isAdmin = await AuthService.GetCurrentUserAsync() is { Role: UserRole.Admin, IsDefaultAdmin: true };
+        if (!isAdmin)
+            return;
+
+        try
+        {
+            phone = await AuthService.GetAdminRecoveryPhoneAsync() ?? string.Empty;
+        }
+        catch (Exception exception) when (exception is MySqlConnector.MySqlException or InvalidOperationException)
+        {
+            message = "The saved recovery number could not be loaded.";
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (busy)
+            return;
+
+        busy = true;
+        message = null;
+        try
+        {
+            var result = await AuthService.UpdateAdminRecoveryPhoneAsync(phone, password);
+            message = result.Succeeded ? "Recovery mobile number saved." : result.Error;
+        }
+        catch (Exception exception) when (exception is MySqlConnector.MySqlException or InvalidOperationException)
+        {
+            message = "The recovery mobile number could not be saved. Try again.";
+        }
+        finally
+        {
+            password = string.Empty;
+            busy = false;
+        }
+    }
+}

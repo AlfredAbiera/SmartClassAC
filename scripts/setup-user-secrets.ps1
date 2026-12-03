@@ -11,8 +11,7 @@ param(
     [string] $MariaDbPassword = "",
     [string] $AdminUsername = "admin",
     [string] $AdminPassword = "R3m0vabl3!2028",
-    [string] $DeviceApiKey,
-    [switch] $ConfigurePasswordReset
+    [string] $DeviceApiKey
 )
 
 $ErrorActionPreference = "Stop"
@@ -82,18 +81,6 @@ Write-Host "`nCore secrets saved." -ForegroundColor Green
 Write-Host "Connection: Server=$MariaDbServer;Port=$MariaDbPort;Database=$MariaDbDatabase;User ID=$MariaDbUser"
 if ($DeviceApiKey) {
     Write-Host "Device API key configured for /api/device/fingerprint/*"
-}
-
-$configurePasswordReset = $ConfigurePasswordReset.IsPresent
-if (-not $configurePasswordReset) {
-    $resetChoice = Read-Host "Configure SMS password-reset base URL? [y/N]"
-    $configurePasswordReset = $resetChoice -match '^[Yy]'
-}
-
-if ($configurePasswordReset) {
-    $publicBaseUrl = Read-Host "Public base URL (e.g. http://localhost:5062 for local dev)"
-    dotnet user-secrets set "PasswordReset:PublicBaseUrl" $publicBaseUrl --project $project
-    Write-Host "SMS password-reset URL saved." -ForegroundColor Green
 }
 
 Write-Host ""

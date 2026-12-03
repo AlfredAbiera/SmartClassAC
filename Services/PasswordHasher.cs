@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 
 namespace SmartClassAC.Services;
 
@@ -39,12 +40,7 @@ public sealed class PasswordHasher
 
 public static class PasswordPolicy
 {
-    public static bool MeetsRequirements(string password) =>
-        password.Length >= 10 &&
-        password.Any(char.IsUpper) &&
-        password.Any(char.IsLower) &&
-        password.Any(char.IsDigit) &&
-        !password.Any(char.IsWhiteSpace);
+    public static bool MeetsRequirements(string password) => password.EnumerateRunes().Take(5).Count() == 5;
 
-    public const string RequirementMessage = "Use at least 10 characters with an uppercase letter, lowercase letter, and number.";
+    public const string RequirementMessage = "Use at least 5 characters.";
 }

@@ -201,6 +201,13 @@ Behavior and limits:
 
 ## Deleting a distributed fingerprint ("Delete everywhere")
 
+To update an enrolled fingerprint, open **Teachers → Manage fingerprints** and
+select **Rescan / replace** on that finger. With upload and distribution
+enabled, confirm clearing the old fingerprint. Attendance matching for that
+finger stops immediately. Once all scanners confirm clearance, choose
+**Enroll replacement** to reopen enrollment with the same finger label
+selected. Reserve a slot, record consent, and scan on the registration station.
+
 With distribution, a template physically exists on many sensors, so the
 legacy guarded single-scanner deletion cannot fully remove it. The
 **Delete everywhere** action in **Teachers → Manage fingerprints** (shown

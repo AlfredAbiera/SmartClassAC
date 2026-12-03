@@ -51,7 +51,6 @@ builder.Services.AddHealthChecks()
 // MariaDB (XAMPP). The connection string and bootstrap password are supplied
 // through configuration, never hard-coded in the app.
 builder.Services.Configure<DefaultAdminOptions>(builder.Configuration.GetSection("DefaultAdmin"));
-builder.Services.Configure<PasswordResetOptions>(builder.Configuration.GetSection("PasswordReset"));
 builder.Services.Configure<SchoolTimeOptions>(builder.Configuration.GetSection("SchoolTime"));
 builder.Services.Configure<DeviceApiOptions>(builder.Configuration.GetSection("DeviceApi"));
 builder.Services.Configure<DemoDataOptions>(builder.Configuration.GetSection("DemoData"));
@@ -203,7 +202,7 @@ app.MapPost("/api/device/status", async (
 
     try
     {
-        var result = await fingerprints.GetStatusAsync(request.DeviceId ?? string.Empty, cancellationToken);
+        var result = await fingerprints.GetStatusAsync(request.DeviceId ?? string.Empty, cancellationToken, request.CurrentTemperature);
         if (!result.Ok)
         {
             return Results.Json(new

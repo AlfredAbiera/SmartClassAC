@@ -345,7 +345,7 @@ public sealed class DeviceFingerprintService
             started.Error);
     }
 
-    public async Task<DeviceRoomStatusResult> GetStatusAsync(string deviceId, CancellationToken cancellationToken = default)
+    public async Task<DeviceRoomStatusResult> GetStatusAsync(string deviceId, CancellationToken cancellationToken = default, decimal? currentTemperature = null)
     {
         var device = await ResolveDeviceAsync(deviceId, cancellationToken);
         if (device is null)
@@ -369,7 +369,7 @@ public sealed class DeviceFingerprintService
             // Still return best-effort status if reconciliation is unavailable.
         }
 
-        return await _accounts.GetDeviceRoomStatusAsync(device.DeviceId, schoolDate, schoolTime, cancellationToken);
+        return await _accounts.GetDeviceRoomStatusAsync(device.DeviceId, schoolDate, schoolTime, cancellationToken, currentTemperature);
     }
 
     public async Task<OperationResult> ClearRoomSessionAsync(string deviceId, CancellationToken cancellationToken = default)

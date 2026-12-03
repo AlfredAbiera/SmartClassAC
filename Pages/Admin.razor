@@ -29,7 +29,6 @@
             <button class='@NavClass("attendance")' @onclick='() => Navigate("attendance")'><i class="fas fa-clipboard-check"></i>Attendance</button>
             <p class="nav-group-label">SYSTEM</p>
             <button class='@NavClass("devices")' @onclick='() => Navigate("devices")'><i class="fas fa-fingerprint"></i>Devices</button>
-            <button class='@NavClass("temperature")' @onclick='() => Navigate("temperature")'><i class="fas fa-temperature-half"></i>Monitor</button>
             <button class='@NavClass("settings")' @onclick='() => Navigate("settings")'><i class="fas fa-gear"></i>Settings</button>
         </nav>
         <button class="sidebar-logout" @onclick="Logout"><i class="fas fa-arrow-right-from-bracket"></i>Log out</button>
@@ -52,7 +51,7 @@
                     <article class="metric-card teal"><span class="metric-icon"><i class="fas fa-calendar-days"></i></span><div><small>SCHEDULES TODAY</small><strong>@schedules.Count(schedule => schedule.ScheduleDate == Today)</strong><p>Conflict protected</p></div></article>
                     <article class="metric-card amber"><span class="metric-icon"><i class="fas fa-clipboard-check"></i></span><div><small>ATTENDANCE TODAY</small><strong>@attendance.Count(item => DateOnly.FromDateTime(item.TimeIn) == Today)</strong><p>Time-in records</p></div></article>
                 </div>
-                <div class="dashboard-grid overview-grid"><article class="panel live-panel"><div class="panel-heading"><div><span class="eyebrow">SAVED TARGETS</span><h3>Classroom climate</h3></div><button class="text-button" @onclick='() => Navigate("temperature")'>View all <i class="fas fa-arrow-right"></i></button></div><div class="room-climate-list">@if (classrooms.Count == 0) { <p class="form-help">Add classrooms before creating schedules.</p> } @foreach (var room in classrooms.Take(4)) { <div class="room-climate-row"><span class="room-avatar"><i class="fas fa-building"></i></span><div><strong>@room.Name</strong><small>Target temperature</small></div><span class="mini-temp"><i class="fas fa-temperature-half"></i>@room.TargetTemperature°C</span><span class='room-status @AcStatusTone(room.AcStatus)'>@AcStatusLabel(room.AcStatus)</span></div> }</div></article><article class="panel attendance-panel"><div class="panel-heading"><div><span class="eyebrow">AUTOMATED LOGS</span><h3>Today's attendance</h3></div><button class="text-button" @onclick='() => Navigate("attendance")'>View all <i class="fas fa-arrow-right"></i></button></div><div class="attendance-ring"><div><strong>@attendance.Count(item => DateOnly.FromDateTime(item.TimeIn) == Today)</strong><small>time-ins</small></div></div><p class="form-help">Class start and end operations write the attendance log.</p></article></div>
+                <div class="dashboard-grid overview-grid"><article class="panel live-panel"><div class="panel-heading"><div><span class="eyebrow">SAVED TARGETS</span><h3>Classroom climate</h3></div><button class="text-button" @onclick='() => Navigate("classrooms")'>View all <i class="fas fa-arrow-right"></i></button></div><div class="room-climate-list">@if (classrooms.Count == 0) { <p class="form-help">Add classrooms before creating schedules.</p> } @foreach (var room in classrooms.Take(4)) { <div class="room-climate-row"><span class="room-avatar"><i class="fas fa-building"></i></span><div><strong>@room.Name</strong><small>Target temperature</small></div><span class="mini-temp"><i class="fas fa-temperature-half"></i>@room.TargetTemperature°C</span><span class='room-status @AcStatusTone(room.AcStatus)'>@AcStatusLabel(room.AcStatus)</span></div> }</div></article><article class="panel attendance-panel"><div class="panel-heading"><div><span class="eyebrow">AUTOMATED LOGS</span><h3>Today's attendance</h3></div><button class="text-button" @onclick='() => Navigate("attendance")'>View all <i class="fas fa-arrow-right"></i></button></div><div class="attendance-ring"><div><strong>@attendance.Count(item => DateOnly.FromDateTime(item.TimeIn) == Today)</strong><small>time-ins</small></div></div><p class="form-help">Class start and end operations write the attendance log.</p></article></div>
             }
             else if (active == "teachers")
             {
@@ -148,7 +147,11 @@
                                         <div class="table-action-group">
                                             <button type="button" class="table-action" title="Enroll teachers" aria-label="Enroll teachers" @onclick='() => SelectSemesterForEnrollment(semester.Id)'><i class="fas fa-user-plus"></i></button>
                                             <button type="button" class="table-action" title="Edit semester" aria-label="Edit @semester.Name" @onclick='() => EditSemester(semester)'><i class="fas fa-pen"></i></button>
-                                            <button type="button" class='table-action @(semester.IsActive ? "danger" : string.Empty)' title="@(semester.IsActive ? "Deactivate" : "Activate")" aria-label="@(semester.IsActive ? "Deactivate semester" : "Activate semester")" @onclick='() => ToggleSemester(semester)'><i class='fas @(semester.IsActive ? "fa-toggle-off" : "fa-toggle-on")'></i></button>
+                                            @if (!semester.IsActive)
+                                            {
+                                                <button type="button" class="table-action" title="Set as active" aria-label="Set @semester.Name as active" @onclick="() => ActivateSemester(semester)"><i class="fas fa-toggle-on"></i></button>
+                                            }
+                                            <button type="button" class="table-action danger" title="Delete semester" aria-label="Delete @semester.Name" @onclick='() => OpenDelete("semester", semester.Id, semester.Name)'><i class="fas fa-trash"></i></button>
                                         </div>
                                     </td>
                                 </tr>
@@ -201,15 +204,23 @@
                 </div>
                 <article class="panel list-view">
                     <div class="data-table-wrap"><table class="data-table">
-                        <thead><tr><th>Room</th><th>Device ID</th><th>Target temp</th><th>AC status</th><th>Schedules</th><th>Actions</th></tr></thead>
+                        <thead><tr><th>Room</th><th>Device ID</th><th>Target temp</th><th title="Latest temperature reported by the classroom sensor">Current Temp</th><th>IR Synchronization</th><th>AC status</th><th>Schedules</th><th>Actions</th></tr></thead>
                         <tbody>
-                            @if (FilteredClassrooms.Count == 0) { <tr><td colspan="6">@(classrooms.Count == 0 ? "No classrooms have been created yet." : "No classrooms match this search or filter.")</td></tr> }
+                            @if (FilteredClassrooms.Count == 0) { <tr><td colspan="8">@(classrooms.Count == 0 ? "No classrooms have been created yet." : "No classrooms match this search or filter.")</td></tr> }
                             @foreach (var room in PagedClassrooms)
                             {
+                                var ir = irSnapshots.FirstOrDefault(item => item.ClassroomId == room.Id);
+                                var irStatus = DescribeIrStatus(ir);
                                 <tr>
                                     <td><strong>@room.Name</strong></td>
                                     <td>@(DeviceIdForRoom(room.Id) ?? "—")</td>
                                     <td>@room.TargetTemperature°C</td>
+                                    <td>@(room.CurrentTemperature is decimal temperature ? $"{temperature:0.0}°C" : "—")</td>
+                                    <td>
+                                        <span>@irStatus.Label</span>
+                                        <button type="button" class="text-button" aria-label="More about IR synchronization for @room.Name"
+                                                @onclick="() => irDetailsClassroomId = room.Id">More</button>
+                                    </td>
                                     <td><span class='status-badge @AcStatusBadge(room.AcStatus)'>@AcStatusLabel(room.AcStatus)</span></td>
                                     <td><button type="button" class="text-button" aria-label="View schedules for @room.Name" @onclick='() => ShowClassroomSchedules(room)'><i class="fas fa-calendar-days"></i>View schedules</button></td>
                                     <td class="table-actions"><div class="table-action-group"><button type="button" class="table-action" title="Edit" aria-label="Edit classroom" @onclick='() => EditClassroom(room)'><i class="fas fa-pen"></i></button><button type="button" class="table-action danger" title="Remove" aria-label="Remove classroom" @onclick='() => OpenDelete("classroom", room.Id, room.Name)'><i class="fas fa-trash"></i></button></div></td>
@@ -220,6 +231,7 @@
                     <ListPager State="classroomPager" TotalCount="FilteredClassrooms.Count" />
                 </article>
                 <div class="management-list-actions"><button class="primary-button" @onclick="OpenAddClassroom"><i class="fas fa-plus"></i>Add classroom</button></div>
+                <article class="panel"><div class="panel-heading"><div><span class="eyebrow">COMMAND LOG</span><h3>Recent temperature events</h3></div></div><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Classroom</th><th>Event</th><th>Target</th><th>Recorded</th></tr></thead><tbody>@if (temperatureLogs.Count == 0) { <tr><td colspan="4">No temperature commands have been logged.</td></tr> } @foreach (var log in PagedTemperatureLogs) { <tr><td>@log.ClassroomName</td><td>@log.EventType</td><td>@(log.TargetTemperature is null ? "—" : $"{log.TargetTemperature}°C")</td><td>@SchoolClock.Format(log.RecordedAt, "MMM d HH:mm")</td></tr> }</tbody></table></div><ListPager State="temperatureLogPager" TotalCount="temperatureLogs.Count" /></article>
             }
             else if (active == "devices")
             {
@@ -373,51 +385,6 @@
                     </form>
                 </article>
             }
-            else if (active == "temperature")
-            {
-                <div class="page-intro list-intro">
-                    <span>Temperature targets are saved in the portal. IR transmission does not verify AC reception or the physical setpoint. Restart the scanner and reconcile after an uncertain command.</span>
-                    <div class="management-filters">
-                        <select class="intro-filter" @bind="acRoomFilterId" @bind:after="ResetAcRoomPage" aria-label="Filter monitor by classroom">
-                            <option value="">All classrooms</option>
-                            @foreach (var room in classrooms.OrderBy(item => item.Name)) { <option value="@room.Id">@room.Name</option> }
-                        </select>
-                    </div>
-                </div>
-                <article class="panel">
-                    <div class="panel-heading"><div><span class="eyebrow">ROOM STATUS</span><h3>All classrooms</h3></div></div>
-                    <div class="data-table-wrap"><table class="data-table">
-                        <thead><tr><th>Classroom</th><th>Device</th><th>Target</th><th>IR synchronization</th><th>AC status</th></tr></thead>
-                        <tbody>
-                            @if (FilteredAcRooms.Count == 0) { <tr><td colspan="5">@(classrooms.Count == 0 ? "Add a classroom before sending AC commands." : "No classrooms match this filter.")</td></tr> }
-                            @foreach (var room in PagedAcRooms)
-                            {
-                                var ir = irSnapshots.FirstOrDefault(item => item.ClassroomId == room.Id);
-                                <tr>
-                                    <td><strong>@room.Name</strong></td>
-                                    <td>@(DeviceIdForRoom(room.Id) ?? "—")</td>
-                                    <td>@room.TargetTemperature°C</td>
-                                    <td>
-                                        @if (irStatusUnavailable) { <span>IR status unavailable; target unverified</span> }
-                                        else if (!Configuration.GetValue<bool>("AcIr:EnableDeviceApi")) { <span>IR disabled; AC unverified</span> }
-                                        else if (ir is null) { <span>Unavailable; target not verified</span> }
-                                        else if (Configuration.GetValue<bool>("AcIr:EnablePowerToggle") != (ir.ProtocolVersion == 2)) { <span>Restart scanner with matching IR protocol; then reconcile.</span> }
-                                        else if (ir.State == "reconcile") { <span>Target pending; reconciliation required</span><button type="button" class="text-button" @onclick="() => BeginIrReconciliation(ir)">Reconcile</button> }
-                                        else if (ir.State == "inflight") { <span>Target pending; command uncertain/in progress. Restart and reconcile if stalled.</span> }
-                                        else if (!ir.RecentlySeen) { <span>Scanner not recently seen; target pending or unverified</span> }
-                                        else if (ir.Assumed != ir.Target) { <span>Pending; assumed @ir.Assumed°C</span> }
-                                        else { <span>Assumed @ir.Assumed°C; not verified</span> }
-                                        @if (ir?.ProtocolVersion == 2) { <span> Attendance power requested @(ir.DesiredPower ? "ON" : "OFF"); assumed @(ir.AssumedPower is null ? "unknown" : ir.AssumedPower.Value ? "ON" : "OFF")@(ir.AssumedPower != ir.DesiredPower ? " (pending)" : ""); not verified.</span> }
-                                    </td>
-                                    <td><span class='status-badge @AcStatusBadge(room.AcStatus)'>@AcStatusLabel(room.AcStatus)</span></td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table></div>
-                    <ListPager State="acRoomPager" TotalCount="FilteredAcRooms.Count" />
-                </article>
-                <article class="panel"><div class="panel-heading"><div><span class="eyebrow">COMMAND LOG</span><h3>Recent temperature events</h3></div></div><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Classroom</th><th>Event</th><th>Target</th><th>Recorded</th></tr></thead><tbody>@if (temperatureLogs.Count == 0) { <tr><td colspan="4">No temperature commands have been logged.</td></tr> } @foreach (var log in PagedTemperatureLogs) { <tr><td>@log.ClassroomName</td><td>@log.EventType</td><td>@(log.TargetTemperature is null ? "—" : $"{log.TargetTemperature}°C")</td><td>@SchoolClock.Format(log.RecordedAt, "MMM d HH:mm")</td></tr> }</tbody></table></div><ListPager State="temperatureLogPager" TotalCount="temperatureLogs.Count" /></article>
-            }
             else if (active == "attendance")
             {
                 <div class="page-intro"><span>Outcomes are derived from punches vs the schedule window: On time, Late, Absent, or Missing time-out.</span></div>
@@ -454,6 +421,7 @@
             else
             {
                 <div class="settings-grid">
+                    <AdminRecoveryMobile />
                     <details class="panel settings-panel settings-collapsible">
                         <summary class="settings-panel-summary"><span><span class="eyebrow">SIM800L MODEM</span><strong>GSM settings</strong></span></summary>
                         <div class="settings-panel-body">
@@ -588,15 +556,15 @@
                 <div class="form-grid">
                     <label>Teacher name<input @bind="newTeacherName" autocomplete="name" /></label>
                     <label>Employee number<input value="@(editingTeacherId == 0 ? "Automatically assigned on registration" : newTeacherEmployeeNumber)" readonly /></label>
-                    <label>Mobile number<input @bind="newTeacherPhone" maxlength="11" inputmode="numeric" pattern="09[0-9]{9}" placeholder="09xxxxxxxxx" autocomplete="tel" /><small class="form-help">Required. Format: 09xxxxxxxxx</small></label>
+                    <label>Mobile number<input @bind="newTeacherPhone" maxlength="11" inputmode="numeric" pattern="09[0-9]{9}" placeholder="09xxxxxxxxx" autocomplete="tel" /><small class="form-help">@(string.IsNullOrEmpty(originalTeacherPhone) ? "Optional. SMS verification is required if provided." : "Changing this number requires SMS verification.")</small></label>
                 </div>
-                @if (editingTeacherId != 0 && !originalTeacherPhoneVerified)
+                @if (editingTeacherId != 0 && !originalTeacherPhoneVerified && !string.IsNullOrEmpty(originalTeacherPhone))
                 {
                     <p class="form-help">This imported number is unverified. Saving sends a verification code; SMS attendance and faculty login remain unavailable until verified.</p>
                 }
                 <div class="dialog-actions">
                     <button class="secondary-button" disabled="@teacherOtpBusy" @onclick="ClearTeacherForm">Cancel</button>
-                    <button class="primary-button" disabled="@teacherOtpBusy" @onclick="SaveTeacher">@(editingTeacherId == 0 ? "Continue" : "Update teacher")</button>
+                    <button class="primary-button" disabled="@teacherOtpBusy" @onclick="SaveTeacher">@(editingTeacherId == 0 ? "Add teacher" : "Update teacher")</button>
                 </div>
             }
             @if (!string.IsNullOrEmpty(teacherFormError))
@@ -909,6 +877,7 @@
             <div class="fingerprint-section">
                 <div class="fingerprint-section-heading"><h3>Enrolled fingerprints</h3><span class="fingerprint-count">@teacherFingerprints.Count / 2</span></div>
                 @if (teacherFingerprints.Count == 0) { <div class="fingerprint-empty">No fingerprints enrolled.</div> }
+                @if (teacherFingerprints.Count >= 2) { <p class="fingerprint-hint">Both fingerprint slots are filled. Select Rescan / replace to update a fingerprint.</p> }
                 @foreach (var fingerprint in teacherFingerprints)
                 {
                     var replacementScanner = biometricDevices.FirstOrDefault(device => device.IsEnrollmentScanner && device.DeviceId == fingerprint.DeviceId);
@@ -919,16 +888,19 @@
                             <span>Slot @fingerprint.Slot · @(fingerprint.DeviceId ?? "Legacy, not scanner-bound")</span>
                             @if (fingerprint.IsBlocked) { <span class="status-badge rejected">Blocked</span> }
                             @if (fingerprint.DeletionState is not null) { <span class="status-badge pending">Deletion: @fingerprint.DeletionState</span> }
+                            @if (replacementUnavailableReason is not null)
+                            {
+                                <span>@replacementUnavailableReason</span>
+                            }
                         </div>
                         <div class="fingerprint-actions">
-                            <button type="button" class="table-action" disabled="@(preparingEnrollment || fingerprint.IsBlocked)"
+                            <button type="button" class="secondary-button" disabled="@(preparingEnrollment || fingerprint.IsBlocked)"
                                     title="@(fingerprint.IsBlocked ? "Resolve the blocked slot before editing its label." : "Edit label — correct the named finger without changing the sensor fingerprint.")"
                                     aria-label="Edit label"
-                                    @onclick="() => SelectFingerprintLabel(fingerprint)"><i class="fas fa-pen"></i></button>
-                            <button type="button" class="table-action" disabled="@(preparingEnrollment || replacementUnavailableReason is not null)"
-                                    title="@(replacementUnavailableReason ?? "Rescan / replace — capture a new fingerprint in this same slot.")"
-                                    aria-label="Rescan or replace"
-                                    @onclick="() => SelectReplacement(fingerprint, replacementScanner)"><i class="fas fa-arrows-rotate"></i></button>
+                                    @onclick="() => SelectFingerprintLabel(fingerprint)">Edit label</button>
+                            <button type="button" class="secondary-button" disabled="@(preparingEnrollment || replacementUnavailableReason is not null)"
+                                    title="@replacementUnavailableReason"
+                                    @onclick="() => SelectReplacement(fingerprint, replacementScanner)">Rescan / replace</button>
                             @if (fingerprint.DeletionState == "Pending")
                             {
                                 <button type="button" class="table-action" disabled="@preparingEnrollment"
@@ -953,7 +925,7 @@
                         </div>
                     </div>
                 }
-                @if (!FingerprintReplacementAvailability.IsEnabled(Configuration))
+                @if (!UsesDistributedRescan && !FingerprintReplacementAvailability.IsEnabled(Configuration))
                 {
                     <p class="fingerprint-hint">Same-slot replacement requires EnableSameSlotReplacement, EnableReplacementOperationApi, EnableReplacementGuardReserveApi, EnableReplacementWriteClaimApi and EnableReplacementFinishApi under EnrollmentSecurity. See the README fingerprint replacement setup; do not bypass these safeguards or overwrite a slot using normal enrollment.</p>
                 }
@@ -975,13 +947,17 @@
             @if (distributedDeletionSelection is { } everywhereSelection)
             {
                 <div class="fingerprint-confirm fingerprint-warning">
-                    <h3>Delete this fingerprint everywhere?</h3>
+                    <h3>@(distributedRescanSelected ? "Prepare to rescan this fingerprint?" : "Delete this fingerprint everywhere?")</h3>
                     <p><strong>@fingerprintTeacher.DisplayName · @everywhereSelection.FingerPosition · slot @everywhereSelection.Slot</strong></p>
                     <p>Attendance matching stops immediately and every scanner holding this template is queued to clear the sensor slot in the background. The slot number is released for new enrollments only after all scanners confirm; offline scanners delay the release until they reconnect.</p>
+                    @if (distributedRescanSelected)
+                    {
+                        <p>Once cleanup finishes, enroll the replacement on the selected registration scanner.</p>
+                    }
                     <label class="fingerprint-check"><input type="checkbox" @bind="distributedDeletionConfirmed" /><span>I confirm this teacher, finger and slot.</span></label>
                     <div class="fingerprint-actions">
                         <button type="button" class="secondary-button" disabled="@preparingEnrollment" @onclick="() => distributedDeletionSelection = null">Cancel</button>
-                        <button type="button" class="danger-button" disabled="@(!distributedDeletionConfirmed || preparingEnrollment)" @onclick="RequestDistributedDeletion">@if (preparingEnrollment) {<span class="sc-spinner" aria-hidden="true"></span>}Delete everywhere</button>
+                        <button type="button" class="danger-button" disabled="@(!distributedDeletionConfirmed || preparingEnrollment)" @onclick="RequestDistributedDeletion">@if (preparingEnrollment) {<span class="sc-spinner" aria-hidden="true"></span>}@(distributedRescanSelected ? "Clear old fingerprint and continue" : "Delete everywhere")</button>
                     </div>
                 </div>
             }
@@ -1080,7 +1056,7 @@
                         <h3>Confirm consent</h3>
                         <p><strong>@selected.TeacherName · @selected.FingerPosition · @selected.DeviceName · slot @selected.Slot</strong></p>
                         @if (selected.IsReplacement) { <p>This overwrites the existing fingerprint. An interrupted write may remain blocked without automatic recovery.</p> }
-                        <p>Expires in 5 minutes. On the scanner: Admin → @(selected.IsReplacement ? "Replace finger" : "Enroll finger").</p>
+                        <p>Expires in 5 minutes. @(selected.IsReplacement ? "On the scanner, open Admin → Replace finger." : "Follow the capture prompts on the registration station. On a classroom scanner, open Admin → Enroll finger.")</p>
                         <label class="fingerprint-check"><input type="checkbox" @bind="authorizationConfirmed" /><span>I confirm these details.</span></label>
                         <div class="fingerprint-actions">
                             <button type="button" class="secondary-button" disabled="@preparingEnrollment" @onclick="BackToEnrollmentPreparations">Back</button>
@@ -1143,7 +1119,7 @@
     <div class="modal-backdrop">
         <section class="dialog-card" role="dialog" aria-modal="true">
             <span class="dialog-icon danger"><i class="fas fa-fingerprint"></i></span>
-            <h2>Deleting fingerprint everywhere</h2>
+            <h2>@(distributedRescan is null ? "Deleting fingerprint everywhere" : "Preparing fingerprint rescan")</h2>
             @if (distributedDeletionStatus is { SlotReleased: true })
             {
                 <p class="fingerprint-feedback" role="status"><strong>Done.</strong> Slot @trackingSlot was cleared on every scanner and is released for new enrollments.</p>
@@ -1164,7 +1140,48 @@
                 <p role="status"><span class="sc-spinner" aria-hidden="true"></span> Checking scanner status…</p>
             }
             <div class="dialog-actions">
+                @if (distributedRescan is { } rescan && distributedDeletionStatus is { SlotReleased: true } && fingerprintTeacher?.Id == rescan.TeacherId)
+                {
+                    <button type="button" class="primary-button" @onclick="ContinueDistributedRescan">Enroll replacement</button>
+                }
                 <button type="button" class="secondary-button" @onclick="CloseDistributedDeletionTracking">Close</button>
+            </div>
+        </section>
+    </div>
+}
+
+@if (irDetailsClassroomId is long detailsId && classrooms.FirstOrDefault(room => room.Id == detailsId) is { } detailsRoom)
+{
+    var snapshot = irSnapshots.FirstOrDefault(item => item.ClassroomId == detailsId);
+    var status = DescribeIrStatus(snapshot);
+    <div class="modal-backdrop">
+        <section class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="ir-details-title">
+            <h2 id="ir-details-title">IR Synchronization</h2>
+            <p><strong>@detailsRoom.Name</strong> · @status.Label</p>
+            <p>@status.Detail</p>
+            <dl>
+                <dt>Target temperature</dt>
+                <dd>@detailsRoom.TargetTemperature°C</dd>
+                @if (snapshot is not null)
+                {
+                    <dt>Scanner’s assumed temperature</dt>
+                    <dd>@(snapshot.Assumed is int assumed ? $"{assumed}°C" : "Unknown")</dd>
+                    @if (snapshot.ProtocolVersion == 2)
+                    {
+                        <dt>Attendance power requested</dt>
+                        <dd>@(snapshot.DesiredPower ? "ON" : "OFF")</dd>
+                        <dt>Scanner’s assumed power</dt>
+                        <dd>@(snapshot.AssumedPower is bool power ? power ? "ON" : "OFF" : "Unknown")@(snapshot.AssumedPower != snapshot.DesiredPower ? " (pending)" : "")</dd>
+                    }
+                }
+            </dl>
+            <p class="form-help">Scanner reports cannot confirm AC reception, the physical setpoint, or actual power.</p>
+            <div class="dialog-actions">
+                <button type="button" class="secondary-button" @onclick="() => irDetailsClassroomId = null">Close</button>
+                @if (status.CanReconcile && snapshot is not null)
+                {
+                    <button type="button" class="primary-button" @onclick="() => BeginIrReconciliation(snapshot)">Reconcile</button>
+                }
             </div>
         </section>
     </div>
@@ -1200,11 +1217,35 @@
 @code {
     private IReadOnlyList<AcIrAdminSnapshot> irSnapshots = Array.Empty<AcIrAdminSnapshot>();
     private AcIrAdminSnapshot? irReconciliation;
+    private long? irDetailsClassroomId;
     private bool irReconciliationConfirmed, irReconciliationSaving, irStatusUnavailable;
     private string irReconciliationPower = "";
 
+    private (string Label, string Detail, bool CanReconcile) DescribeIrStatus(AcIrAdminSnapshot? snapshot)
+    {
+        if (irStatusUnavailable)
+            return ("Unavailable", "The portal could not load the current IR status.", false);
+        if (!Configuration.GetValue<bool>("AcIr:EnableDeviceApi"))
+            return ("Disabled", "IR synchronization is disabled in the portal configuration.", false);
+        if (snapshot is null)
+            return ("Unavailable", "The portal has no IR status for this classroom.", false);
+        if (Configuration.GetValue<bool>("AcIr:EnablePowerToggle") != (snapshot.ProtocolVersion == 2))
+            return ("Protocol mismatch", "Restart the scanner with the matching IR protocol, then reconcile.", false);
+
+        return snapshot switch
+        {
+            { State: "reconcile" } => ("Needs reconciliation", "Verify the AC settings before confirming the scanner’s starting state.", true),
+            { State: "inflight" } => ("Command in progress", "The command result is uncertain. Restart and reconcile if it stalls.", false),
+            { RecentlySeen: false } => ("Scanner not seen", "The scanner has not reported recently. The target may still be pending.", false),
+            _ when snapshot.Assumed != snapshot.Target => ("Target pending", "The scanner’s assumed temperature differs from the target.", false),
+            _ when snapshot.ProtocolVersion == 2 && snapshot.AssumedPower != snapshot.DesiredPower => ("Power pending", "The scanner’s assumed power differs from the attendance request.", false),
+            _ => ("Target matched", "The scanner’s assumed temperature matches the portal target.", false)
+        };
+    }
+
     private void BeginIrReconciliation(AcIrAdminSnapshot snapshot)
     {
+        irDetailsClassroomId = null;
         irReconciliation = snapshot;
         irReconciliationConfirmed = false;
         irReconciliationPower = "";
@@ -1268,7 +1309,7 @@
     private bool deviceIsActive = true, deviceFingerprintEnrollmentEnabled = true, deviceAttendanceScanEnabled = true;
     private long editingTeacherId, editingClassroomId, editingDeviceId, editingSemesterId, scheduleTeacherId, scheduleClassroomId, scheduleSemesterId, enrollSemesterId, enrollTeacherId, deleteTargetId;
     private long scheduleReplacesId;
-    private long? deviceClassroomId, acRoomFilterId;
+    private long? deviceClassroomId;
     private long? scheduleClassroomFilterId;
     private string? scheduleClassroomFilterName;
     private string? deleteTargetType, deleteTargetName;
@@ -1279,6 +1320,7 @@
     private TeacherFingerprint? fingerprintDeletionSelection;
     private bool fingerprintDeletionConfirmed;
     private TeacherFingerprint? distributedDeletionSelection;
+    private bool distributedRescanSelected;
     private bool distributedDeletionConfirmed;
     private TeacherFingerprint? replacementSelection;
     private BiometricDeviceEntry? replacementDevice;
@@ -1322,7 +1364,6 @@
     private readonly ListPageState classroomPager = new();
     private readonly ListPageState devicePager = new();
     private readonly ListPageState schedulePager = new();
-    private readonly ListPageState acRoomPager = new();
     private readonly ListPageState temperatureLogPager = new();
     private readonly ListPageState attendancePager = new();
     private AuthenticatedUser? currentUser;
@@ -1348,7 +1389,7 @@
     private string gsmTestPhone = string.Empty, gsmTestRecipient = string.Empty;
     private GsmModemSettings? gsmTestConfirmation;
     private bool gsmTestPreparing, gsmTestSending;
-    private string Title => active switch { "teachers" => "Teachers", "semesters" => "Semesters", "classrooms" => "Classrooms", "devices" => "Devices", "schedules" => "Schedules", "temperature" => "Monitor", "attendance" => "Attendance logs", "settings" => "Settings", _ => "Dashboard" };
+    private string Title => active switch { "teachers" => "Teachers", "semesters" => "Semesters", "classrooms" => "Classrooms", "devices" => "Devices", "schedules" => "Schedules", "attendance" => "Attendance logs", "settings" => "Settings", _ => "Dashboard" };
     private string NavClass(string section) => $"sc-nav-item {(active == section ? "active" : string.Empty)}";
     private IEnumerable<TeacherDirectoryEntry> TeachersForSelectedSemester =>
         (scheduleSemesterId <= 0
@@ -1601,10 +1642,6 @@
         }
     }
     private IReadOnlyList<ScheduleDirectoryEntry> PagedSchedules => schedulePager.Slice(FilteredSchedules);
-    private IReadOnlyList<ClassroomEntry> FilteredAcRooms => acRoomFilterId is long classroomId
-        ? classrooms.Where(room => room.Id == classroomId).ToList()
-        : classrooms;
-    private IReadOnlyList<ClassroomEntry> PagedAcRooms => acRoomPager.Slice(FilteredAcRooms);
     private IReadOnlyList<TemperatureLogEntry> PagedTemperatureLogs => temperatureLogPager.Slice(temperatureLogs);
     private IReadOnlyList<AttendanceLogEntry> FilteredAttendance
     {
@@ -1649,6 +1686,7 @@
     {
         "teacher" => "This permanently deletes the teacher account from MariaDB and removes its related records. Current or future schedules must be removed or reassigned first.",
         "classroom" => "This retires the room from active use while retaining audit history. Current or future schedules must be removed or moved first.",
+        "semester" => "This permanently deletes the semester and its teacher enrollments. A semester with schedules cannot be deleted.",
         "device" => "This permanently deletes the device and its settings, disconnects it from its classroom, and prevents further server communication. It does not erase fingerprints on the physical sensor. End active sessions and turn off the classroom AC first; verify the physical relay is off before disconnecting.",
         _ => "This permanently removes the schedule. Existing attendance remains as an audit record."
     };
@@ -1690,7 +1728,7 @@
             irSnapshots = await IrAdministration.GetAsync();
             irStatusUnavailable = false;
             hasAdminDevicePin = await AuthService.HasAdminDevicePinAsync();
-            if (scheduleSemesterId == 0)
+            if (!semesters.Any(item => item.Id == scheduleSemesterId && item.IsActive))
             {
                 scheduleSemesterId = semesters.FirstOrDefault(item => item.IsActive)?.Id ?? 0;
             }
@@ -1715,7 +1753,7 @@
             {
                 biometricDevices = (await devicesTask).ToList();
             }
-            if (active == "temperature")
+            if (active == "classrooms")
             {
                 irSnapshots = await IrAdministration.GetAsync();
                 irStatusUnavailable = false;
@@ -1738,7 +1776,7 @@
         {
             while (await timer.WaitForNextTickAsync(cancellationToken))
             {
-                if (active is "overview" or "classrooms" or "temperature" or "attendance")
+                if (active is "overview" or "classrooms" or "attendance")
                 {
                     await RefreshLiveStateAsync();
                 }
@@ -1859,7 +1897,7 @@
             await LoadGsmSettings();
             await LoadBuzzerSettings();
         }
-        if (section is "overview" or "classrooms" or "devices" or "temperature" or "attendance")
+        if (section is "overview" or "classrooms" or "devices" or "attendance")
         {
             await RefreshLiveStateAsync();
         }
@@ -2192,6 +2230,7 @@
     {
         if (teacherOtpBusy) return;
         var wasCreate = editingTeacherId == 0;
+        var hasPhone = !string.IsNullOrWhiteSpace(newTeacherPhone);
         var username = wasCreate ? $"teacher-{Guid.NewGuid():N}" : newTeacherUsername;
         var email = wasCreate || string.IsNullOrWhiteSpace(newTeacherEmail) ? null : newTeacherEmail;
         var password = wasCreate ? $"A{Guid.NewGuid():N}a1" : string.Empty;
@@ -2200,7 +2239,7 @@
         teacherFormError = string.Empty;
         var validation = wasCreate ? TeacherAccountValidation.ValidateCreate(create) : TeacherAccountValidation.ValidateUpdate(update);
         if (!validation.Succeeded) { teacherFormError = validation.Error ?? "Check the teacher details."; return; }
-        if (!teacherOtpStep && (wasCreate || !originalTeacherPhoneVerified || !string.Equals(newTeacherPhone.Trim(), originalTeacherPhone, StringComparison.Ordinal)))
+        if (!teacherOtpStep && hasPhone && (wasCreate || !originalTeacherPhoneVerified || !string.Equals(newTeacherPhone.Trim(), originalTeacherPhone, StringComparison.Ordinal)))
         {
             teacherOtpBusy = true;
             try
@@ -2236,7 +2275,7 @@
             ClearTeacherForm();
             await ReloadAsync();
             Toast(result.Warning ?? (wasCreate
-                ? $"Teacher registered. Employee number: {result.EmployeeNumber}. Acknowledgment SMS submitted."
+                ? $"Teacher registered. Employee number: {result.EmployeeNumber}." + (hasPhone ? " Acknowledgment SMS submitted." : "")
                 : "Teacher account was updated."));
         }
         finally { teacherOtpBusy = false; }
@@ -2552,12 +2591,15 @@
             "classroom" => await AuthService.DeleteClassroomAsync(deleteTargetId),
             "device" => await AuthService.DeleteBiometricDeviceAsync(deleteTargetId),
             "schedule" => await AuthService.DeleteScheduleAsync(deleteTargetId),
+            "semester" => await AuthService.DeleteSemesterAsync(deleteTargetId),
             _ => OperationResult.Failure("No item was selected for removal.")
         };
         if (!result.Succeeded) { Toast(result.Error ?? "Item could not be removed."); return; }
+        if (type == "semester" && enrollSemesterId == deleteTargetId)
+            SelectSemesterForEnrollment(0);
         CloseDelete();
         await ReloadAsync();
-        Toast(type is "schedule" or "device" ? $"{type} deleted." : $"{type} removed from active use.");
+        Toast(type is "schedule" or "device" or "semester" ? $"{type} deleted." : $"{type} removed from active use.");
     }
 
     private async Task SaveSchedule()
@@ -2733,7 +2775,7 @@
     private async Task SaveSemester()
     {
         var result = editingSemesterId == 0
-            ? await AuthService.CreateSemesterAsync(new CreateSemesterRequest(semesterName, DateOnly.FromDateTime(semesterStartDate), DateOnly.FromDateTime(semesterEndDate)))
+            ? await AuthService.CreateSemesterAsync(new CreateSemesterRequest(semesterName, DateOnly.FromDateTime(semesterStartDate), DateOnly.FromDateTime(semesterEndDate), IsActive: false))
             : await AuthService.UpdateSemesterAsync(new UpdateSemesterRequest(editingSemesterId, semesterName, DateOnly.FromDateTime(semesterStartDate), DateOnly.FromDateTime(semesterEndDate)));
         if (!result.Succeeded) { Toast(result.Error ?? "Semester could not be saved."); return; }
         var wasEdit = editingSemesterId != 0;
@@ -2754,7 +2796,6 @@
     private void ResetClassroomPage() => classroomPager.Reset();
     private void ResetDevicePage() => devicePager.Reset();
     private void ResetSchedulePage() => schedulePager.Reset();
-    private void ResetAcRoomPage() => acRoomPager.Reset();
     private void ResetAttendancePage() => attendancePager.Reset();
 
     private void OnScheduleFilterChanged()
@@ -2775,12 +2816,12 @@
         Toast(teacher.IsActive ? "Teacher deactivated." : "Teacher activated.");
     }
 
-    private async Task ToggleSemester(SemesterEntry semester)
+    private async Task ActivateSemester(SemesterEntry semester)
     {
-        var result = await AuthService.SetSemesterActiveAsync(semester.Id, !semester.IsActive);
+        var result = await AuthService.SetSemesterActiveAsync(semester.Id, true);
         if (!result.Succeeded) { Toast(result.Error ?? "Semester status could not be updated."); return; }
         await ReloadAsync();
-        Toast(semester.IsActive ? "Semester deactivated." : "Semester activated.");
+        Toast($"{semester.Name} is now the active semester.");
     }
 
     private async Task EnrollTeacher()
@@ -2887,10 +2928,21 @@
         replacementConfirmed = false;
     }
 
+    private bool UsesDistributedRescan => Configuration.GetValue<bool>("EnrollmentSecurity:EnableTemplateDistribution");
+
     private string? GetFingerprintReplacementUnavailableReason(TeacherFingerprint fingerprint, BiometricDeviceEntry? scanner)
     {
-        if (fingerprint.IsBlocked) return "Resolve the blocked slot or pending operation before replacing it.";
+        if (fingerprint.IsBlocked || fingerprint.DeletionState is not null) return "Resolve the blocked slot or pending operation before replacing it.";
         if (fingerprintTeacher?.IsActive != true) return "Activate this teacher before replacing a fingerprint.";
+        if (UsesDistributedRescan)
+        {
+            if (!Configuration.GetValue<bool>("EnrollmentSecurity:EnableTemplateUpload"))
+                return "Enable template upload in the portal configuration before rescanning.";
+            if (!biometricDevices.Any(device => device.IsEnrollmentScanner && device.IsActive &&
+                device.IsPaired && device.FingerprintEnrollmentEnabled))
+                return "Select an active, paired registration scanner with fingerprint enrollment enabled under Devices.";
+            return null;
+        }
         if (fingerprint.DeviceId is null) return "This legacy fingerprint has no scanner binding; replacement is unavailable.";
         if (scanner is null) return $"Select the bound scanner {fingerprint.DeviceId} as the enrollment scanner under Devices.";
         if (!scanner.IsActive || !scanner.IsPaired) return "The bound enrollment scanner must be active and paired.";
@@ -2908,6 +2960,13 @@
             Toast(unavailableReason);
             return;
         }
+        if (UsesDistributedRescan)
+        {
+            SelectDistributedDeletion(fingerprint);
+            distributedRescanSelected = true;
+            return;
+        }
+        distributedDeletionSelection = null;
         fingerprintLabelSelection = null;
         fingerprintDeletionSelection = null;
         replacementSelection = fingerprint;
@@ -2942,6 +3001,7 @@
         fingerprintDeletionSelection = null;
         distributedDeletionSelection = fingerprint;
         distributedDeletionConfirmed = false;
+        distributedRescanSelected = false;
     }
 
     private async Task RequestDistributedDeletion()
@@ -2952,12 +3012,16 @@
         try
         {
             var slot = distributedDeletionSelection.Slot;
+            var rescan = distributedRescanSelected
+                ? new FingerprintRescan(fingerprintTeacher.Id, distributedDeletionSelection.FingerPosition)
+                : null;
             var result = await AuthService.RequestDistributedFingerprintDeletionAsync(
                 fingerprintTeacher.Id, slot, distributedDeletionSelection.FingerPosition);
             if (!result.Succeeded) { Toast(result.Error ?? "Could not delete the fingerprint."); return; }
             distributedDeletionSelection = null;
             distributedDeletionConfirmed = false;
             distributedDeletionTrackingSlot = slot;
+            distributedRescan = rescan;
             distributedDeletionStatus = null;
             await OpenTeacherFingerprints(fingerprintTeacher);
             await RefreshDistributedDeletionStatusAsync();
@@ -2971,6 +3035,8 @@
     }
 
     private long? distributedDeletionTrackingSlot;
+    private FingerprintRescan? distributedRescan;
+    private sealed record FingerprintRescan(long TeacherId, string Finger);
     private DistributedDeletionStatus? distributedDeletionStatus;
     private HashSet<long> pendingRemovalTeachers = new();
 
@@ -3008,6 +3074,18 @@
     {
         distributedDeletionTrackingSlot = null;
         distributedDeletionStatus = null;
+        distributedRescan = null;
+    }
+
+    private void ContinueDistributedRescan()
+    {
+        if (distributedRescan is not { } rescan || distributedDeletionStatus is not { SlotReleased: true } ||
+            fingerprintTeacher?.Id != rescan.TeacherId)
+            return;
+
+        CloseDistributedDeletionTracking();
+        preparationFinger = rescan.Finger;
+        viewEnrollmentForm = true;
     }
 
     private async Task RequestFingerprintDeletion()

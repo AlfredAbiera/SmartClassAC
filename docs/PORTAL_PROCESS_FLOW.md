@@ -41,23 +41,25 @@ responses. These mechanisms do not themselves encrypt network traffic.
 3. If first-access setup is required, the administrator registers a recovery
    mobile number before signing in. The login endpoint verifies the password and
    creates a role-bearing authentication cookie. Admin and Teacher pages
-   require their respective roles. Password recovery sends a one-use expiring
-   reset link by SMS through the configured GSM modem.
+   require their respective roles. The administrator can change their recovery
+   number in Settings by confirming their current password. Forgot Password
+   texts a six-digit code through the configured GSM modem. The code expires
+   in five minutes and must be verified before choosing a new password.
 4. The attendance reconciliation service runs approximately once per minute;
    attendance reads and scan workflows also invoke reconciliation where needed.
 
 ## Administrator workflow
 
 The Admin sidebar exposes Overview; Management (Teachers, Semesters, Classrooms,
-Schedules, Attendance); and System (Devices, Monitor, Settings).
+Schedules, Attendance); and System (Devices, Settings).
 
 ### Prepare people, rooms, and schedules
 
-1. Create teachers with their identity and required mobile number. Manual and
+1. Create teachers with their identity and an optional mobile number. Manual and
    CSV registration assign unique sequential employee numbers (`EMP-000001`,
    ...); existing numbers are preserved and read-only. Active status controls
-   eligibility. Manual registration requires a
-   real SMS code sent to the proposed number. Admin or teacher mobile changes
+   eligibility. If a mobile number is supplied during manual registration,
+   a code is sent to that number. Admin or teacher mobile changes
    and verification of imported numbers require another SMS code. This uses a separate portal OTP
    lifecycle from the Faculty device OTP and requires the configured GSM modem
    and `FacultyOtp:Secret`. Failed or uncertain delivery cannot authorize a save.
@@ -65,7 +67,10 @@ Schedules, Attendance); and System (Devices, Monitor, Settings).
    the employee number. Imported faculty receive it after their first mobile
    verification. Acknowledgment failures show a warning without undoing the
    save; they are not automatically retried.
-2. Create and activate a date-ranged semester, edit its name or dates when
+2. Create a date-ranged semester, then choose **Set as active** on its row.
+   The portal deactivates the prior active semester. Delete removes the
+   semester and its teacher enrollments after confirmation if it has no schedules.
+   Edit its name or dates when
    needed, then enroll teachers in it.
 3. Create classrooms with a name, target temperature and the teacher's minimum
    permitted temperature.
@@ -167,9 +172,11 @@ flow requires migration `050`, the deletion portal flag and an opt-in scanner
 build. A claimed or uncertain operation remains blocked for investigation;
 see the [README](../README.md#device-fingerprint-api) before enabling it.
 
-### Monitor and attendance
+### Classroom status and attendance
 
-An admin can view classroom targets and AC status in Monitor; the page does not
+An admin can view classroom targets, measured temperature, IR synchronization,
+AC status, and recent temperature events in Classrooms. Select **More** in the
+IR Synchronization column for scanner details and reconciliation. The page does not
 provide manual AC on/off controls.
 The portal's state is a desired/recorded state, not independent evidence that
 the physical AC changed. Teacher target changes are restricted to an active

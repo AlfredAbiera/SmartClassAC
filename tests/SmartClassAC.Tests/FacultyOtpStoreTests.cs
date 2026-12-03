@@ -20,6 +20,66 @@ namespace SmartClassAC.Tests;
 public sealed class FacultyOtpStoreTests
 {
     [MariaDbFact]
+    public async Task DemoSeederCreatesClassroomsWithValidTargets()
+    {
+        await WithDatabase(async (_, connection, _) =>
+        {
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:SmartClassMariaDb"] = connection.ConnectionString
+            }).Build();
+            var repository = new MariaDbUserAccountRepository(configuration, Options.Create(new SchoolTimeOptions()));
+            var seeder = new DemoDataSeeder(repository, new PasswordHasher(), Options.Create(new DemoDataOptions { Enabled = true }),
+                NullLogger<DemoDataSeeder>.Instance);
+
+            await seeder.SeedIfNeededAsync();
+            await seeder.SeedIfNeededAsync();
+
+            var classrooms = (await repository.GetClassroomsAsync()).ToDictionary(room => room.Name, room => room.TargetTemperature);
+            Assert.Equal(4, classrooms.Count);
+            Assert.Equal(24, classrooms["Room 101"]);
+            Assert.Equal(22, classrooms["Room 202"]);
+            Assert.Equal(20, classrooms["Science Lab"]);
+            Assert.Equal(23, classrooms["Computer Lab"]);
+        });
+    }
+
+    [MariaDbFact]
+    public async Task SemesterActivationSwitchesTheActiveRowAndDeletionRemovesEnrollments()
+    {
+        await WithDatabase(async (_, connection, _) =>
+        {
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:SmartClassMariaDb"] = connection.ConnectionString
+            }).Build();
+            var repository = new MariaDbUserAccountRepository(configuration, Options.Create(new SchoolTimeOptions()));
+            var original = Assert.Single(await repository.GetSemestersAsync());
+            var start = new DateOnly(2027, 1, 1);
+            Assert.True((await repository.CreateSemesterAsync(new("New semester", start, start.AddMonths(4), false))).Succeeded);
+            var next = Assert.Single(await repository.GetSemestersAsync(), semester => semester.Name == "New semester");
+
+            Assert.True((await repository.SetSemesterActiveAsync(next.Id, true)).Succeeded);
+            Assert.False((await repository.SetSemesterActiveAsync(long.MaxValue, true)).Succeeded);
+            Assert.Equal(next.Id, Assert.Single(await repository.GetSemestersAsync(), semester => semester.IsActive).Id);
+            await Assert.ThrowsAsync<MySqlException>(() => Execute(connection, $"UPDATE semesters SET is_active = TRUE WHERE id = {original.Id};"));
+
+            await Execute(connection, $"""
+                INSERT INTO classrooms (id, name, capacity) VALUES (1, 'Room A', 30);
+                INSERT INTO class_schedules
+                    (teacher_account_id, classroom_id, classroom_name, semester_id, subject_name, schedule_date, start_time, end_time)
+                VALUES (1, 1, 'Room A', {original.Id}, 'Existing class', '2027-01-02', '09:00:00', '10:00:00');
+                """);
+            Assert.False((await repository.DeleteSemesterAsync(original.Id)).Succeeded);
+
+            Assert.True((await repository.EnrollTeacherInSemesterAsync(1, next.Id)).Succeeded);
+            Assert.True((await repository.DeleteSemesterAsync(next.Id)).Succeeded);
+            Assert.Empty(await repository.GetTeacherSemestersAsync(next.Id));
+            Assert.DoesNotContain(await repository.GetSemestersAsync(), semester => semester.Id == next.Id);
+        });
+    }
+
+    [MariaDbFact]
     public async Task FingerprintDeletionRequiresOneUseClaimAndConfirmedScannerCompletion()
     {
         await WithDatabase(async (_, connection, _) =>
@@ -436,7 +496,7 @@ public sealed class FacultyOtpStoreTests
         services.AddSingleton(new PortalMobileOtp(config, new GsmSmsTransport(_ => serial), NullLogger<PortalMobileOtp>.Instance));
         services.AddScoped<CsvImportService>();
         services.AddScoped<IAuthService>(provider => new AuthService(repository, new PasswordHasher(),
-            Options.Create(new DefaultAdminOptions()), Options.Create(new PasswordResetOptions()), new LoginAttemptLimiter(),
+            Options.Create(new DefaultAdminOptions()), new LoginAttemptLimiter(),
             options, config, provider));
         var provider = services.BuildServiceProvider();
         var auth = provider.GetRequiredService<IAuthService>();
@@ -677,6 +737,7 @@ public sealed class FacultyOtpStoreTests
             INSERT INTO biometric_devices (id, device_id, display_name, is_active, paired_at, classroom_id)
             VALUES (2, '1000000002', 'Device 2', 1, CURRENT_TIMESTAMP, 2);
             INSERT INTO gsm_modem_settings (singleton_id, port_name, baud_rate) VALUES (1, 'COM42', 9600);
+            UPDATE semesters SET is_active = FALSE WHERE is_active = TRUE;
             INSERT INTO semesters (id, name, start_date, end_date, is_active)
             VALUES (100, 'Test', '{now:yyyy-MM-dd}', '{now.AddDays(1):yyyy-MM-dd}', 1);
             INSERT INTO teacher_semesters (teacher_account_id, semester_id) VALUES (1, 100);
@@ -1076,6 +1137,7 @@ public sealed class FacultyOtpStoreTests
                 INSERT INTO user_accounts (id, username, display_name, password_hash, role, is_active)
                     VALUES (2, 'teacher2', 'Teacher 2', 'hash', 'Teacher', 1);
                 INSERT INTO classrooms (id, name, capacity) VALUES (1, 'Room A', 30), (2, 'Room B', 30);
+                UPDATE semesters SET is_active = FALSE WHERE is_active = TRUE;
                 INSERT INTO semesters (id, name, start_date, end_date, is_active)
                     VALUES (100, 'Test', '{date:yyyy-MM-dd}', '{date.AddDays(7):yyyy-MM-dd}', 1);
                 INSERT INTO teacher_semesters (teacher_account_id, semester_id) VALUES (1, 100), (2, 100);
@@ -1146,6 +1208,7 @@ public sealed class FacultyOtpStoreTests
             var date = SchoolClock.Today(options).AddDays(1);
             await Execute(connection, $"""
                 INSERT INTO classrooms (id, name, capacity) VALUES (1, 'Room A', 30), (2, 'Room B', 30);
+                UPDATE semesters SET is_active = FALSE WHERE is_active = TRUE;
                 INSERT INTO semesters (id, name, start_date, end_date, is_active)
                 VALUES (100, 'Test', '{date:yyyy-MM-dd}', '{date.AddDays(7):yyyy-MM-dd}', 1);
                 INSERT INTO teacher_semesters (teacher_account_id, semester_id) VALUES (1, 100);
@@ -1209,6 +1272,7 @@ public sealed class FacultyOtpStoreTests
                 UPDATE biometric_devices SET classroom_id=1 WHERE id=1;
                 INSERT INTO fingerprint_templates (user_account_id, finger_position, template_identifier)
                     VALUES (1, 'Left thumb', 10);
+                UPDATE semesters SET is_active = FALSE WHERE is_active = TRUE;
                 INSERT INTO semesters (id, name, start_date, end_date, is_active)
                     VALUES (100, 'Test', '{now:yyyy-MM-dd}', '{now.AddDays(1):yyyy-MM-dd}', 1);
                 INSERT INTO teacher_semesters (teacher_account_id, semester_id) VALUES (1, 100), (2, 100);
@@ -1250,6 +1314,7 @@ public sealed class FacultyOtpStoreTests
                 UPDATE biometric_devices SET classroom_id = 1 WHERE id = 1;
                 INSERT INTO fingerprint_templates (user_account_id, finger_position, template_identifier)
                 VALUES (1, 'Left thumb', 10);
+                UPDATE semesters SET is_active = FALSE WHERE is_active = TRUE;
                 INSERT INTO semesters (id, name, start_date, end_date, is_active)
                 VALUES (100, 'Test', '{date:yyyy-MM-dd}', '{date.AddDays(1):yyyy-MM-dd}', 1);
                 INSERT INTO teacher_semesters (teacher_account_id, semester_id) VALUES (1, 100);
@@ -1288,6 +1353,7 @@ public sealed class FacultyOtpStoreTests
             var previousDate = classDate.AddDays(-1);
             await Execute(connection, $"""
                 INSERT INTO classrooms (id, name, capacity) VALUES (1, 'Room A', 30);
+                UPDATE semesters SET is_active = FALSE WHERE is_active = TRUE;
                 INSERT INTO semesters (id, name, start_date, end_date, is_active)
                 VALUES (100, 'Test', '{classDate:yyyy-MM-dd}', '{classDate.AddDays(7):yyyy-MM-dd}', 1);
                 INSERT INTO teacher_semesters (teacher_account_id, semester_id) VALUES (1, 100);
@@ -1329,6 +1395,7 @@ public sealed class FacultyOtpStoreTests
                 INSERT INTO classrooms (id, name, capacity, target_temperature) VALUES (1, 'Room A', 30, 24);
                 INSERT INTO user_accounts (id, username, display_name, password_hash, role, is_active)
                 VALUES (2, 'other', 'Other', 'hash', 'Teacher', 1);
+                UPDATE semesters SET is_active = FALSE WHERE is_active = TRUE;
                 INSERT INTO semesters (id, name, start_date, end_date, is_active)
                 VALUES (100, 'Test', '{date.AddDays(-2):yyyy-MM-dd}', '{date.AddDays(2):yyyy-MM-dd}', 1);
                 INSERT INTO teacher_semesters (teacher_account_id, semester_id) VALUES (1, 100), (2, 100);
@@ -1379,8 +1446,8 @@ public sealed class FacultyOtpStoreTests
             var date = SchoolClock.Today(schoolTime).AddDays(1);
             await Execute(connection, $"""
                 INSERT INTO classrooms (id, name, capacity) VALUES (1, 'Room A', 30), (2, 'Room B', 30);
-                INSERT INTO semesters (id, name, start_date, end_date, is_active)
-                    VALUES (1, 'Makeup test semester', '{date.AddDays(-1):yyyy-MM-dd}', '{date.AddDays(14):yyyy-MM-dd}', 1);
+                UPDATE semesters SET name = 'Makeup test semester', start_date = '{date.AddDays(-1):yyyy-MM-dd}',
+                    end_date = '{date.AddDays(14):yyyy-MM-dd}', is_active = TRUE WHERE id = 1;
                 INSERT INTO teacher_semesters (teacher_account_id, semester_id) VALUES (1, 1);
                 INSERT INTO class_schedules
                     (id, teacher_account_id, classroom_id, classroom_name, semester_id, schedule_kind,
@@ -1435,6 +1502,7 @@ public sealed class FacultyOtpStoreTests
                        (4, 'other', 'Other', '09999999994', 'hash', 'Teacher', 1);
                 INSERT INTO gsm_modem_settings (singleton_id, port_name, baud_rate) VALUES (1, 'COM42', 9600);
                 INSERT INTO classrooms (id, name, capacity) VALUES (1, 'Room A', 30);
+                UPDATE semesters SET is_active = FALSE WHERE is_active = TRUE;
                 INSERT INTO semesters (id, name, start_date, end_date, is_active)
                 VALUES (100, 'Test', '{date.AddDays(-1):yyyy-MM-dd}', '{date.AddDays(14):yyyy-MM-dd}', 1);
                 INSERT INTO teacher_semesters (teacher_account_id, semester_id) VALUES (1, 100), (3, 100), (4, 100);
@@ -1497,6 +1565,7 @@ public sealed class FacultyOtpStoreTests
                 UPDATE biometric_devices SET classroom_id = 1 WHERE id = 1;
                 INSERT INTO fingerprint_templates (user_account_id, finger_position, template_identifier)
                 VALUES (1, 'Left thumb', 10), (3, 'Left thumb', 11);
+                UPDATE semesters SET is_active = FALSE WHERE is_active = TRUE;
                 INSERT INTO semesters (id, name, start_date, end_date, is_active)
                 VALUES (100, 'Test', '{date.AddDays(-1):yyyy-MM-dd}', '{date.AddDays(1):yyyy-MM-dd}', 1);
                 INSERT INTO teacher_semesters (teacher_account_id, semester_id) VALUES (1, 100), (3, 100);
@@ -1536,6 +1605,7 @@ public sealed class FacultyOtpStoreTests
                        (4, 'admin2', 'Admin 2', NULL, 'hash', 'Admin', 1);
                 INSERT INTO gsm_modem_settings (singleton_id, port_name, baud_rate) VALUES (1, 'COM42', 9600);
                 INSERT INTO classrooms (id, name, capacity) VALUES (1, 'Room A', 30), (2, 'Room B', 30);
+                UPDATE semesters SET is_active = FALSE WHERE is_active = TRUE;
                 INSERT INTO semesters (id, name, start_date, end_date, is_active)
                 VALUES (100, 'Test', '{date.AddDays(-1):yyyy-MM-dd}', '{date.AddDays(14):yyyy-MM-dd}', 1);
                 INSERT INTO teacher_semesters (teacher_account_id, semester_id) VALUES (1, 100), (3, 100);
@@ -2139,7 +2209,7 @@ public sealed class FacultyOtpStoreTests
             var repository = new MariaDbUserAccountRepository(config, Options.Create(new SchoolTimeOptions()));
             var hasher = new PasswordHasher();
             var auth = new AuthService(repository, hasher, Options.Create(new DefaultAdminOptions()),
-                Options.Create(new PasswordResetOptions()), new LoginAttemptLimiter(),
+                new LoginAttemptLimiter(),
                 Options.Create(new SchoolTimeOptions()));
             Assert.NotNull(await auth.RestoreUserAsync(2));
             const string phone = "09999999999";
@@ -2147,7 +2217,7 @@ public sealed class FacultyOtpStoreTests
             var request = new CreateTeacherRequest("New", "new", "EMP2", null, phone,
                 "ValidPassword1", "4321", serial.Code);
 
-            var invalidPassword = await auth.CreateTeacherAsync(request with { Password = "123456" });
+            var invalidPassword = await auth.CreateTeacherAsync(request with { Password = "1234" });
             Assert.Equal(PasswordPolicy.RequirementMessage, invalidPassword.Error);
             var invalidCode = await auth.CreateTeacherAsync(request with { RegistrationOtp = serial.Code == "000000" ? "000001" : "000000" });
             Assert.Equal("Invalid, expired, or unavailable verification code. Request a new code if needed.", invalidCode.Error);
@@ -2156,6 +2226,16 @@ public sealed class FacultyOtpStoreTests
             Assert.NotNull(account);
             Assert.True(hasher.Verify("ValidPassword1", account.PasswordHash));
             Assert.False(hasher.Verify(serial.Code!, account.PasswordHash));
+
+            foreach (var username in new[] { "no-phone-one", "no-phone-two" })
+            {
+                var saved = await auth.CreateTeacherAsync(request with { Username = username, Phone = "", RegistrationOtp = null });
+                Assert.True(saved.Succeeded, saved.Error);
+                Assert.False(saved.SendRegistrationAcknowledgment);
+                var teacher = Assert.Single(await repository.GetTeachersAsync(), teacher => teacher.Username == username);
+                Assert.Null(teacher.Phone);
+                Assert.False(teacher.PhoneVerified);
+            }
         });
     }
 

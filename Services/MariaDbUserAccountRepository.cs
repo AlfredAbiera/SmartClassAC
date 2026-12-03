@@ -286,6 +286,51 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
             : OperationResult.Failure("The default administrator account was not found.");
     }
 
+    public async Task<string?> GetAdminRecoveryPhoneAsync(long accountId)
+    {
+        await using var connection = await OpenConnectionAsync(default);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT phone FROM user_accounts
+            WHERE id = @id AND role = 'Admin' AND is_default_admin = TRUE AND is_active = TRUE;
+            """;
+        command.Parameters.AddWithValue("@id", accountId);
+        return await command.ExecuteScalarAsync() as string;
+    }
+
+    public async Task<OperationResult> UpdateAdminRecoveryPhoneAsync(long accountId, string phone, string currentPasswordHash)
+    {
+        await using var connection = await OpenConnectionAsync(default);
+        await using var transaction = await connection.BeginTransactionAsync();
+        try
+        {
+            await using var update = connection.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = """
+                UPDATE user_accounts SET phone = @phone
+                WHERE id = @id AND role = 'Admin' AND is_default_admin = TRUE AND is_active = TRUE
+                  AND BINARY password_hash = @passwordHash;
+                """;
+            update.Parameters.AddWithValue("@id", accountId);
+            update.Parameters.AddWithValue("@phone", phone);
+            update.Parameters.AddWithValue("@passwordHash", currentPasswordHash);
+            if (await update.ExecuteNonQueryAsync() != 1)
+                return OperationResult.Failure("The account changed. Reload Settings and try again.");
+
+            await using var revoke = connection.CreateCommand();
+            revoke.Transaction = transaction;
+            revoke.CommandText = "UPDATE password_reset_tokens SET used_utc = UTC_TIMESTAMP(6) WHERE user_account_id = @id AND used_utc IS NULL;";
+            revoke.Parameters.AddWithValue("@id", accountId);
+            await revoke.ExecuteNonQueryAsync();
+            await transaction.CommitAsync();
+            return OperationResult.Success();
+        }
+        catch (MySqlException exception) when (exception.Number == 1062)
+        {
+            return OperationResult.Failure("This mobile number is already registered.");
+        }
+    }
+
     public async Task<OperationResult> CreateTeacherAsync(CreateTeacherRequest request, string passwordHash, CancellationToken cancellationToken = default)
         => await CreateTeacherCoreAsync(request, passwordHash, true, cancellationToken);
 
@@ -294,11 +339,13 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
 
     private async Task<OperationResult> CreateTeacherCoreAsync(CreateTeacherRequest request, string passwordHash, bool phoneVerified, CancellationToken cancellationToken)
     {
+        var hasPhone = !string.IsNullOrWhiteSpace(request.Phone);
+        var verified = hasPhone && phoneVerified;
         await using var connection = await OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         try
         {
-            if (request.VerificationActorId > 0 && !await PortalMobileOtp.ConsumeAsync(connection, transaction, _configuration,
+            if (hasPhone && request.VerificationActorId > 0 && !await PortalMobileOtp.ConsumeAsync(connection, transaction, _configuration,
                 request.VerificationActorId, "create", 0, request.Phone, request.RegistrationOtp, cancellationToken))
             {
                 await transaction.CommitAsync(cancellationToken);
@@ -317,9 +364,9 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
             account.Parameters.Add("@employeeNumber", MySqlDbType.VarChar).Value = employeeNumber;
             account.Parameters.Add("@devicePin", MySqlDbType.VarChar).Value = await ResolveNewTeacherPinAsync(connection, transaction, request.DevicePin, cancellationToken);
             account.Parameters.AddWithValue("@email", (object?)request.Email ?? DBNull.Value);
-            account.Parameters.Add("@phone", MySqlDbType.VarChar).Value = request.Phone;
+            account.Parameters.Add("@phone", MySqlDbType.VarChar).Value = hasPhone ? request.Phone : DBNull.Value;
             account.Parameters.Add("@passwordHash", MySqlDbType.VarChar).Value = passwordHash;
-            account.Parameters.Add("@verified", MySqlDbType.Bool).Value = phoneVerified;
+            account.Parameters.Add("@verified", MySqlDbType.Bool).Value = verified;
             await account.ExecuteNonQueryAsync(cancellationToken);
             var teacherId = account.LastInsertedId;
             if (teacherId <= 0)
@@ -331,7 +378,7 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
             return OperationResult.Success() with
             {
                 EmployeeNumber = employeeNumber,
-                SendRegistrationAcknowledgment = phoneVerified
+                SendRegistrationAcknowledgment = verified
             };
         }
         catch (MySqlException exception) when (exception.ErrorCode == MySqlErrorCode.DuplicateKeyEntry)
@@ -379,6 +426,7 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
 
     public async Task<OperationResult> UpdateAdminTeacherAsync(UpdateAdminTeacherRequest request, string? passwordHash, CancellationToken cancellationToken = default)
     {
+        var hasPhone = !string.IsNullOrWhiteSpace(request.Phone);
         await using var connection = await OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         try
@@ -399,7 +447,9 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
             }
             if (!string.Equals(employeeNumber ?? "", request.EmployeeNumber, StringComparison.Ordinal))
                 return OperationResult.Failure("Employee numbers are assigned automatically and cannot be changed.");
-            if ((!phoneVerified || !string.Equals(oldPhone, request.Phone, StringComparison.Ordinal)) &&
+            if (!hasPhone && oldPhone.Length > 0)
+                return OperationResult.Failure(MobilePhones.RequirementMessage);
+            if (hasPhone && (!phoneVerified || !string.Equals(oldPhone, request.Phone, StringComparison.Ordinal)) &&
                 !await PortalMobileOtp.ConsumeAsync(connection, transaction, _configuration, request.VerificationActorId,
                     "admin", request.AccountId, request.Phone, request.MobileOtp, cancellationToken))
             {
@@ -429,14 +479,14 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
             {
                 command.CommandText = @"
                     UPDATE user_accounts
-                    SET display_name = @displayName, username = @username, email = @email, phone = @phone, phone_verified = TRUE
+                    SET display_name = @displayName, username = @username, email = @email, phone = @phone, phone_verified = @verified
                     WHERE id = @id AND role = 'Teacher' AND is_active = TRUE;";
             }
             else if (passwordHash is not null && devicePin is null)
             {
                 command.CommandText = @"
                     UPDATE user_accounts
-                    SET display_name = @displayName, username = @username, email = @email, phone = @phone, phone_verified = TRUE, password_hash = @passwordHash
+                    SET display_name = @displayName, username = @username, email = @email, phone = @phone, phone_verified = @verified, password_hash = @passwordHash
                     WHERE id = @id AND role = 'Teacher' AND is_active = TRUE;";
                 command.Parameters.Add("@passwordHash", MySqlDbType.VarChar).Value = passwordHash;
             }
@@ -444,7 +494,7 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
             {
                 command.CommandText = @"
                     UPDATE user_accounts
-                    SET display_name = @displayName, username = @username, email = @email, phone = @phone, phone_verified = TRUE, device_pin = @devicePin
+                    SET display_name = @displayName, username = @username, email = @email, phone = @phone, phone_verified = @verified, device_pin = @devicePin
                     WHERE id = @id AND role = 'Teacher' AND is_active = TRUE;";
                 command.Parameters.Add("@devicePin", MySqlDbType.VarChar).Value = devicePin;
             }
@@ -452,7 +502,7 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
             {
                 command.CommandText = @"
                     UPDATE user_accounts
-                    SET display_name = @displayName, username = @username, email = @email, phone = @phone, phone_verified = TRUE, device_pin = @devicePin, password_hash = @passwordHash
+                    SET display_name = @displayName, username = @username, email = @email, phone = @phone, phone_verified = @verified, device_pin = @devicePin, password_hash = @passwordHash
                     WHERE id = @id AND role = 'Teacher' AND is_active = TRUE;";
                 command.Parameters.Add("@devicePin", MySqlDbType.VarChar).Value = devicePin!;
                 command.Parameters.Add("@passwordHash", MySqlDbType.VarChar).Value = passwordHash!;
@@ -462,7 +512,8 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
             command.Parameters.Add("@displayName", MySqlDbType.VarChar).Value = request.DisplayName;
             command.Parameters.Add("@username", MySqlDbType.VarChar).Value = request.Username;
             command.Parameters.AddWithValue("@email", (object?)request.Email ?? DBNull.Value);
-            command.Parameters.Add("@phone", MySqlDbType.VarChar).Value = request.Phone;
+            command.Parameters.Add("@phone", MySqlDbType.VarChar).Value = hasPhone ? request.Phone : DBNull.Value;
+            command.Parameters.Add("@verified", MySqlDbType.Bool).Value = hasPhone;
 
             if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
             {
@@ -474,7 +525,7 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
             return OperationResult.Success() with
             {
                 EmployeeNumber = employeeNumber,
-                SendRegistrationAcknowledgment = !phoneVerified
+                SendRegistrationAcknowledgment = hasPhone && !phoneVerified
             };
         }
         catch (MySqlException exception) when (exception.ErrorCode == MySqlErrorCode.DuplicateKeyEntry)
@@ -1064,7 +1115,9 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
         }
 
         await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = @"
             INSERT INTO semesters (name, start_date, end_date, is_active)
             VALUES (@name, @startDate, @endDate, @isActive);";
@@ -1074,8 +1127,15 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
         command.Parameters.Add("@isActive", MySqlDbType.Bool).Value = request.IsActive;
         try
         {
+            if (request.IsActive)
+                await ClearActiveSemesterAsync(connection, transaction, cancellationToken);
             await command.ExecuteNonQueryAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
             return OperationResult.Success();
+        }
+        catch (MySqlException exception) when (IsSemesterActivationConflict(exception))
+        {
+            return OperationResult.Failure("The active semester changed during this request. Refresh and try again.");
         }
         catch (MySqlException exception) when (exception.ErrorCode == MySqlErrorCode.DuplicateKeyEntry)
         {
@@ -1086,13 +1146,56 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
     public async Task<OperationResult> SetSemesterActiveAsync(long semesterId, bool isActive, CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "UPDATE semesters SET is_active = @isActive WHERE id = @id;";
         command.Parameters.Add("@isActive", MySqlDbType.Bool).Value = isActive;
         command.Parameters.Add("@id", MySqlDbType.Int64).Value = semesterId;
-        return await command.ExecuteNonQueryAsync(cancellationToken) == 1
-            ? OperationResult.Success()
-            : OperationResult.Failure("The semester was not found.");
+        try
+        {
+            if (isActive)
+                await ClearActiveSemesterAsync(connection, transaction, cancellationToken);
+            if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+                return OperationResult.Failure("The semester was not found.");
+            await transaction.CommitAsync(cancellationToken);
+            return OperationResult.Success();
+        }
+        catch (MySqlException exception) when (IsSemesterActivationConflict(exception))
+        {
+            return OperationResult.Failure("The active semester changed during this request. Refresh and try again.");
+        }
+    }
+
+    private static async Task ClearActiveSemesterAsync(MySqlConnection connection, MySqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "UPDATE semesters SET is_active = FALSE WHERE active_slot = 1;";
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static bool IsSemesterActivationConflict(MySqlException exception) =>
+        exception.ErrorCode == MySqlErrorCode.LockDeadlock ||
+        (exception.ErrorCode == MySqlErrorCode.DuplicateKeyEntry &&
+            exception.Message.Contains("uq_semesters_active_slot", StringComparison.Ordinal));
+
+    public async Task<OperationResult> DeleteSemesterAsync(long semesterId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM semesters WHERE id = @id;";
+        command.Parameters.Add("@id", MySqlDbType.Int64).Value = semesterId;
+        try
+        {
+            return await command.ExecuteNonQueryAsync(cancellationToken) == 1
+                ? OperationResult.Success()
+                : OperationResult.Failure("The semester was not found.");
+        }
+        catch (MySqlException exception) when (exception.Number == 1451)
+        {
+            return OperationResult.Failure("This semester has schedules. Remove its schedules before deleting the semester.");
+        }
     }
 
     public async Task<OperationResult> UpdateSemesterAsync(UpdateSemesterRequest request, CancellationToken cancellationToken = default)
@@ -1465,7 +1568,7 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
                 expireOld.Transaction = transaction;
                 expireOld.CommandText = @"
                     UPDATE password_reset_tokens
-                    SET used_utc = CURRENT_TIMESTAMP
+                    SET used_utc = UTC_TIMESTAMP(6)
                     WHERE user_account_id = @accountId AND used_utc IS NULL;";
                 expireOld.Parameters.Add("@accountId", MySqlDbType.Int64).Value = accountId;
                 await expireOld.ExecuteNonQueryAsync(cancellationToken);
@@ -1509,9 +1612,8 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
                     FROM password_reset_tokens
                     WHERE token_hash = @tokenHash
                       AND used_utc IS NULL
-                      AND expires_utc >= CURRENT_TIMESTAMP
-                    LIMIT 1
-                    FOR UPDATE;";
+                      AND expires_utc >= UTC_TIMESTAMP(6)
+                    LIMIT 1;";
                 find.Parameters.Add("@tokenHash", MySqlDbType.String).Value = tokenHash;
                 var account = await find.ExecuteScalarAsync(cancellationToken);
                 if (account is null)
@@ -1529,10 +1631,27 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
                 updateAccount.CommandText = @"
                     UPDATE user_accounts
                     SET password_hash = @passwordHash
-                    WHERE id = @accountId AND is_active = TRUE;";
+                    WHERE id = @accountId AND role = 'Admin' AND is_default_admin = TRUE AND is_active = TRUE;";
                 updateAccount.Parameters.Add("@passwordHash", MySqlDbType.VarChar).Value = passwordHash;
                 updateAccount.Parameters.Add("@accountId", MySqlDbType.Int64).Value = accountId;
                 if (await updateAccount.ExecuteNonQueryAsync(cancellationToken) != 1)
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    return false;
+                }
+            }
+
+            await using (var consume = connection.CreateCommand())
+            {
+                consume.Transaction = transaction;
+                consume.CommandText = """
+                    UPDATE password_reset_tokens SET used_utc = UTC_TIMESTAMP(6)
+                    WHERE token_hash = @tokenHash AND user_account_id = @accountId
+                      AND used_utc IS NULL AND expires_utc >= UTC_TIMESTAMP(6);
+                    """;
+                consume.Parameters.AddWithValue("@tokenHash", tokenHash);
+                consume.Parameters.AddWithValue("@accountId", accountId);
+                if (await consume.ExecuteNonQueryAsync(cancellationToken) != 1)
                 {
                     await transaction.RollbackAsync(cancellationToken);
                     return false;
@@ -1544,7 +1663,7 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
                 useTokens.Transaction = transaction;
                 useTokens.CommandText = @"
                     UPDATE password_reset_tokens
-                    SET used_utc = CURRENT_TIMESTAMP
+                    SET used_utc = UTC_TIMESTAMP(6)
                     WHERE user_account_id = @accountId AND used_utc IS NULL;";
                 useTokens.Parameters.Add("@accountId", MySqlDbType.Int64).Value = accountId;
                 await useTokens.ExecuteNonQueryAsync(cancellationToken);
@@ -3965,7 +4084,8 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
         string deviceId,
         DateOnly schoolDate,
         TimeOnly schoolTime,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        decimal? currentTemperature = null)
     {
         await using var connection = await OpenConnectionAsync(cancellationToken);
 
@@ -4025,6 +4145,22 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
                 StatusPollingIntervalSeconds: statusPollingIntervalSeconds,
                 FingerprintEnrollmentEnabled: fingerprintEnrollmentEnabled,
                 AttendanceScanEnabled: attendanceScanEnabled);
+        }
+
+        if (currentTemperature is >= -40 and <= 80)
+        {
+            await using var reading = connection.CreateCommand();
+            reading.CommandText = """
+                UPDATE classrooms c
+                INNER JOIN biometric_devices d ON d.classroom_id = c.id
+                SET c.current_temperature = @temperature
+                WHERE c.id = @classroomId AND c.is_active = TRUE
+                  AND d.device_id = @deviceId AND d.is_active = TRUE AND d.paired_at IS NOT NULL;
+                """;
+            reading.Parameters.Add("@temperature", MySqlDbType.Decimal).Value = currentTemperature.Value;
+            reading.Parameters.Add("@classroomId", MySqlDbType.Int64).Value = assignedClassroomId;
+            reading.Parameters.Add("@deviceId", MySqlDbType.VarChar).Value = resolvedDeviceId;
+            await reading.ExecuteNonQueryAsync(cancellationToken);
         }
 
         var acOn = acStatus is "Cooling" or "Override" or "Remote";

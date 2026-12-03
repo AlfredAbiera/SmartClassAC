@@ -58,11 +58,13 @@ public sealed class AuthenticationTests
     }
 
     [Theory]
-    [InlineData("Short1", false)]
-    [InlineData("lowercaseonly1", false)]
-    [InlineData("UPPERCASEONLY1", false)]
-    [InlineData("ValidPassword1", true)]
-    [InlineData("Valid Pass1word", false)]
+    [InlineData("1234", false)]
+    [InlineData("12345", true)]
+    [InlineData("abcde", true)]
+    [InlineData("!@#$%", true)]
+    [InlineData("     ", true)]
+    [InlineData("😀😀😀😀", false)]
+    [InlineData("😀😀😀😀😀", true)]
     public void PasswordPolicy_EnforcesRequirements(string password, bool expected)
     {
         Assert.Equal(expected, PasswordPolicy.MeetsRequirements(password));
@@ -89,10 +91,13 @@ public sealed class AuthenticationTests
             "09123456789", "ValidPassword1", null, "001234");
 
         Assert.True(TeacherAccountValidation.ValidateCreate(request).Succeeded);
+        Assert.True(TeacherAccountValidation.ValidateCreate(request with { Phone = "" }).Succeeded);
+        Assert.Equal(MobilePhones.RequirementMessage,
+            TeacherAccountValidation.ValidateCreate(request with { Phone = "1234" }).Error);
         Assert.True(TeacherAccountValidation.ValidateCreate(request with { EmployeeNumber = "" }).Succeeded);
         Assert.True(MobileVerificationCodes.IsValid(request.RegistrationOtp));
         Assert.Equal(PasswordPolicy.RequirementMessage,
-            TeacherAccountValidation.ValidateCreate(request with { Password = "001234" }).Error);
+            TeacherAccountValidation.ValidateCreate(request with { Password = "1234" }).Error);
         Assert.True(TeacherAccountValidation.ValidateCreate(request with { RegistrationOtp = "bad" }).Succeeded);
         Assert.False(MobileVerificationCodes.IsValid("bad"));
     }
@@ -103,9 +108,10 @@ public sealed class AuthenticationTests
         var request = new UpdateAdminTeacherRequest(1, "Teacher", "teacher", "EMP1", null,
             "09123456789", null, null, "123456");
         Assert.True(TeacherAccountValidation.ValidateUpdate(request).Succeeded);
+        Assert.True(TeacherAccountValidation.ValidateUpdate(request with { Phone = "" }).Succeeded);
         Assert.Equal(PasswordPolicy.RequirementMessage,
-            TeacherAccountValidation.ValidateUpdate(request with { NewPassword = "123456" }).Error);
-        Assert.True(TeacherAccountValidation.ValidateUpdate(request with { NewPassword = "ValidPassword1" }).Succeeded);
+            TeacherAccountValidation.ValidateUpdate(request with { NewPassword = "1234" }).Error);
+        Assert.True(TeacherAccountValidation.ValidateUpdate(request with { NewPassword = "     " }).Succeeded);
     }
 
     [Fact]

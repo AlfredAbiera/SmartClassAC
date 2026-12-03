@@ -307,7 +307,6 @@ public sealed class DeviceDeletionTests
             accounts,
             new PasswordHasher(),
             Options.Create(new DefaultAdminOptions()),
-            Options.Create(new PasswordResetOptions()),
             new LoginAttemptLimiter(),
             Options.Create(new SchoolTimeOptions()),
             new Microsoft.Extensions.Configuration.ConfigurationBuilder().AddInMemoryCollection(

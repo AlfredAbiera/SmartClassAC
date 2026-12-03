@@ -45,7 +45,7 @@ Detailed guides: [Portal process flow](docs/PORTAL_PROCESS_FLOW.md) ·
 | UI | Blazor Server, Razor Pages, Bootstrap 5 |
 | Database | MariaDB via MySqlConnector |
 | Auth | Custom authentication with PBKDF2 password hashing |
-| SMS | GSM modem for administrator password-reset links and verification codes |
+| SMS | GSM modem for administrator password recovery and verification codes |
 | Device API | JSON + `X-Device-Api-Key` (fingerprint enroll / scan) |
 | Hardware (companion) | ESP32 sketch in `SmartClassAC-ESP32` |
 
@@ -55,7 +55,7 @@ Detailed guides: [Portal process flow](docs/PORTAL_PROCESS_FLOW.md) ·
 
 - [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) or newer
 - [XAMPP](https://www.apachefriends.org/) with MariaDB/MySQL running (e.g. `D:\xampp`)
-- (Optional) A configured GSM modem and public base URL for administrator password recovery by SMS
+- (Optional) A configured GSM modem for administrator password recovery by SMS
 - (Optional) [Bruno](https://www.usebruno.com/) to call the device API without the UI
 - [Cursor](https://cursor.com) or any editor with **C# Dev Kit** / **C#** — Visual Studio is not required
 
@@ -142,7 +142,7 @@ dotnet user-secrets set "DefaultAdmin:Password" "R3m0vabl3!2028" --project $proj
 dotnet user-secrets set "DeviceApi:ApiKey" "dev-device-key-smartclass" --project $project
 ```
 
-4. Configure `PasswordReset:PublicBaseUrl` for SMS reset links (prompted by the setup script, or set via `dotnet user-secrets`); after signing in, configure the GSM modem under Settings.
+4. After signing in, configure the GSM modem under **Admin → Settings → GSM settings**. To change the number used for password recovery, open **Recovery mobile number** in Settings and confirm the change with your current password.
 5. `dotnet run` — migrations run, default admin is seeded; check `/health`.
 6. Open `/first-access`, then `/login`.
 
@@ -194,7 +194,7 @@ The power flag is global and disables the legacy IR routes. Upgrade **all**
 scanners that use IR to power-capable firmware first; source 1.6.60 defaults
 to the v2 protocol. A v2 scanner cannot synchronize IR until both portal flags
 are enabled. Apply migration `042`, restart the portal and scanner, and have an
-admin physically verify the AC target and ON/OFF state in **Monitor →
+admin physically verify the AC target and ON/OFF state in **Classrooms → More →
 Reconcile**. A toggle may be sent after confirmation. A transmitted signal
 does not prove the AC received it.
 
@@ -233,7 +233,6 @@ protected configuration. Outside Development, device APIs require HTTPS.
 | `DeviceApi:ApiKey` | User Secrets / env | Yes (device fingerprint API) |
 | `DemoData:Enabled` | `appsettings.Development.json` | Dev sample teachers/rooms |
 | `SchoolTime:TimeZoneId` | `appsettings.json` / env | Recommended |
-| `PasswordReset:PublicBaseUrl` | User Secrets / env | Base URL used in SMS reset links |
 
 Env vars use double underscores (e.g. `ConnectionStrings__SmartClassMariaDb`).
 
@@ -616,7 +615,7 @@ The **Inspect slot** action shows the current global server mapping and block st
 
 Admins can permanently delete a device after ending any active session and turning off its assigned room's AC. Verify the physical relay is off before disconnecting: deleting the device prevents further status sync and does not erase fingerprints stored on its sensor. Attendance history and classroom settings are retained.
 
-**Admin → Monitor** shows per-room AC status and recent temperature events; it does not offer manual on/off controls. Firmware `1.2.12+` polls `/api/device/status` and applies the reported `acOn` state. The portal's reported state does not prove that the physical AC received a command.
+**Admin → Classrooms** shows per-room AC status and recent temperature events; it does not offer manual on/off controls. Firmware `1.2.12+` polls `/api/device/status` and applies the reported `acOn` state. The portal's reported state does not prove that the physical AC received a command.
 
 **Clear fingerprints from Admin:** **Admin → Settings → Clear fingerprint device data** deletes all `fingerprint_templates` rows and sets `pending_clear_fingerprints` on every active scanner. Firmware `1.2.15+` reads `clearFingerprints: true` from `/status`, runs `emptyDatabase()` on the sensor, then `POST /api/device/clear-session` (AC off + clears the pending flag). Teachers must re-enroll afterward.
 
@@ -761,8 +760,10 @@ Portal teacher registration and mobile changes use a separate SMS verification
 workflow (migration `043`), not the scanner OTP endpoints. Configure the GSM
 modem under **Settings → GSM settings** and retain a stable random 32-byte
 Base64 `FacultyOtp:Secret` in protected configuration. The admin receives a
-six-digit code at the proposed number when creating a teacher or changing that
-number; a teacher changing their own number follows the same flow. Other profile
+six-digit code when a number is supplied during manual registration or when
+adding or changing a saved number. A teacher changing their own number follows
+the same flow. Teachers created without a number can be saved without SMS.
+Other profile
 edits do not need an OTP. Codes expire in five minutes, allow five guesses, and
 are bound to the signed-in actor, operation, teacher (for updates), and proposed
 number. Limits are three requests per number and ten per actor in five minutes,
@@ -775,8 +776,7 @@ registration workflow and must not be used as evidence of verified ownership.
 The GSM workflow has been tested with a simulated modem, not live SMS.
 For a new teacher, the login password is separate from the six-digit SMS code.
 The portal validates the account details before sending the code; the login
-password must contain at least 10 characters, an uppercase letter, a lowercase
-letter, and a number, with no whitespace.
+password must contain at least five characters. Any character is allowed.
 
 If the portal reports `FacultyOtp:Secret must be a Base64-encoded 32-byte key`,
 the **running portal** does not have a valid value. Restore the installation's
@@ -815,13 +815,13 @@ The companion firmware repository includes a separate `ir_receiver_diagnostic` s
 
 Firmware source `1.6.57` runs periodic health, room-status, and buzzer network requests in a background task to keep the keypad responsive during number and code entry. User-initiated requests, such as submitting an OTP or changing a target, can still take time and show a waiting message. If the background task cannot start, the scanner logs an error and falls back to blocking polling. Buzzer reminders retain their configured pre-end lead and repeat times, with an additional reminder at the actual schedule end (including an accepted 30-minute extension). Network delays, other blocking scanner operations, and offline periods can still delay or miss buzzer reminders.
 
-Migration `039` stores the boot, assumed setpoint, pending step and audit history. After every scanner restart, an administrator must use the remote to set the assigned AC to the current portal target and confirm it under **Monitor → Reconcile**. The confirmation is tied to that boot, room and unchanged target. A relative step is recorded as in flight before it can be transmitted; an unknown claim or acknowledgement halts the scanner until restart and reconciliation, rather than retrying. Reassignment, deactivation, re-pairing, deletion, room retirement and reset are blocked while a step is in flight; otherwise changing assignment or pairing, deactivating the scanner, or retiring its room invalidates its IR state and requires a fresh boot. The Monitor page distinguishes reconciliation, pending, uncertain and not-recently-seen states; its two-minute heartbeat is not proof the scanner is online. Apply migration `039` before deploying this portal version even if IR is disabled, because device and classroom management checks the IR state.
+Migration `039` stores the boot, assumed setpoint, pending step and audit history. After every scanner restart, an administrator must use the remote to set the assigned AC to the current portal target and confirm it under **Classrooms → More → Reconcile**. The confirmation is tied to that boot, room and unchanged target. A relative step is recorded as in flight before it can be transmitted; an unknown claim or acknowledgement halts the scanner until restart and reconciliation, rather than retrying. Reassignment, deactivation, re-pairing, deletion, room retirement and reset are blocked while a step is in flight; otherwise changing assignment or pairing, deactivating the scanner, or retiring its room invalidates its IR state and requires a fresh boot. The **IR Synchronization** column in Classrooms distinguishes reconciliation, pending, uncertain and not-recently-seen states; its two-minute heartbeat is not proof the scanner is online. Apply migration `039` before deploying this portal version even if IR is disabled, because device and classroom management checks the IR state.
 
 Firmware source `1.6.58` checks for pending IR steps every five seconds while on the normal scanning screen, instead of every ten seconds. Exit the Faculty menu after saving a target to allow IR polling. Network authentication and other scanner work add delay; each degree requires a separately claimed and acknowledged step. More frequent polling increases server requests and still does not verify physical AC reception.
 
 **Experimental attendance power toggle:** migration `042` adds an attendance-derived desired power state, an assumed power state and guarded in-flight toggle. Apply migrations before deploying this portal. Scanner source `1.6.60` enables `AC_IR_POWER_ENABLED=1` by default; all scanners must use power-capable firmware compiled with that flag enabled, and the portal must have both `AcIr:EnableDeviceApi=true` and `AcIr:EnablePowerToggle=true`. The portal flags remain off by default. A v2 scanner cannot synchronize IR with a portal that has power toggle disabled; the portal power flag globally disables legacy IR routes, so old scanners cannot synchronize IR until upgraded or the flag is turned off. Switching protocol versions requires a fresh scanner restart. Firmware source `1.6.60` has not been uploaded or physically tested as part of this change.
 
-After each restart, an admin must set the AC to the target temperature with its remote, physically verify whether it is ON or OFF, and select that state in **Monitor → Reconcile**. Reconciliation can immediately result in a toggle if the confirmed state differs from attendance demand. The NEC `0x08E700FF` command is one toggle, not separate ON/OFF codes; a missed signal or manual remote use can invalidate the assumption. After any uncertain claim or completion, restart and physically reconcile; never retry the toggle blindly. Temperature steps wait while assumed power is off. Admin dashboard and scanner Faculty menu Remote or Override controls retain their existing room/relay behavior and are not IR power-toggle requests. Neither server acknowledgment nor the diagnostic receiver proves that the AC received or applied a signal.
+After each restart, an admin must set the AC to the target temperature with its remote, physically verify whether it is ON or OFF, and select that state in **Classrooms → More → Reconcile**. Reconciliation can immediately result in a toggle if the confirmed state differs from attendance demand. The NEC `0x08E700FF` command is one toggle, not separate ON/OFF codes; a missed signal or manual remote use can invalidate the assumption. After any uncertain claim or completion, restart and physically reconcile; never retry the toggle blindly. Temperature steps wait while assumed power is off. Admin dashboard and scanner Faculty menu Remote or Override controls retain their existing room/relay behavior and are not IR power-toggle requests. Neither server acknowledgment nor the diagnostic receiver proves that the AC received or applied a signal.
 
 Migration `038` adds a five-minute scanner-bound teacher session. Session creation consumes a delivered OTP atomically and stores only a hash of a random token; session lookup rechecks the paired scanner, pairing timestamp, active teacher and phone. An authenticated query returns only that teacher's schedules for the current school date, across classrooms. These menu routes are separately gated by `FacultyOtp:EnableMenuApi` (default false) in addition to `FacultyOtp:EnableDeviceApi`. Scanner target changes additionally require `FacultyOtp:EnableAcTargetApi` (default false). Firmware source `1.6.53` has been compiled but not uploaded or hardware-tested; validate the complete deployment before enabling menu flags.
 
@@ -910,12 +910,12 @@ Shared teacher password meets app policy (≥10 chars, upper, lower, digit).
 
 ### Classrooms
 
-| Name | Capacity | Target °C | Typical use |
-|------|----------|-----------|-------------|
-| Room 101 | 40 | 24 | Maria in-window + tomorrow math |
-| Room 202 | 35 | 22 | John in-window + yesterday English |
-| Science Lab | 28 | 20 | Maria afternoon science |
-| Computer Lab | 30 | 23 | Free room / AC tests |
+| Name | Target °C | Typical use |
+|------|-----------|-------------|
+| Room 101 | 24 | Maria in-window + tomorrow math |
+| Room 202 | 22 | John in-window + yesterday English |
+| Science Lab | 20 | Maria afternoon science |
+| Computer Lab | 23 | Free room / AC tests |
 
 ### Teachers & schedules
 
@@ -937,7 +937,7 @@ In-window start/end at seed time ≈ **now − 1h** through **now + 2h** so fing
 6. Scan `1` in Maria’s window → `started`; scan again → `ended`; scan again while still in window → `ac_on` (AC only).
 7. Scan `9999` → `unknown`.
 8. Admin AC target on Computer Lab → temperature log row.
-9. Admin add teacher — mobile `09xxxxxxxxx` required; email optional; registration requires SMS OTP verification.
+9. Add a teacher in Admin with the mobile field blank, then try another registration with a number in `09xxxxxxxxx` format and verify it by SMS.
 
 ---
 
@@ -961,7 +961,6 @@ Prefer applying schema (or relying on `DatabaseMigrationRunner`) with a least-pr
 | `DefaultAdmin__Username` | `admin` |
 | `DefaultAdmin__Password` | *(strong)* |
 | `DeviceApi__ApiKey` | *(long random)* |
-| `PasswordReset__PublicBaseUrl` | Public app URL used in SMS reset links |
 | `SchoolTime__TimeZoneId` | e.g. `Singapore Standard Time` |
 
 Monitor `GET /health` from the load balancer. Never commit secrets. Use managed MariaDB with backups.
@@ -1059,7 +1058,8 @@ currently distributed across the backend:
 | `/` | Landing |
 | `/login` | Administrator sign in |
 | `/first-access` | Admin recovery mobile number (once) |
-| `/forgot-password` / `/reset-password` | Administrator password reset |
+| `/forgot-password` | Enter the saved recovery mobile number, verify the SMS code, then choose a new password |
+| `/reset-password` | Redeem a previously issued password reset link |
 | `/admin` | Administrator dashboard |
 | `/health` | MariaDB health |
 | `POST /api/device/fingerprint/enroll` | Disabled pending safe enrollment |
@@ -1076,7 +1076,7 @@ option does not keep the user signed in.
 
 ## Admin and teacher workflow
 
-**Admin:** create/edit teachers (name and **required mobile** `09xxxxxxxxx`; employee numbers are automatically assigned and read-only; usernames are generated internally, school email is not collected, and device PINs are assigned automatically; **active/inactive** status — only active teachers appear when creating schedules or enrolling in a semester; manual registrations and mobile-number changes require SMS OTP verification), **semesters** (enroll teachers), classrooms, regular schedules with optional recurrence through semester end (None / Weekly / Mon–Wed / Tue–Thu / MWF / TTH / Custom weekdays — expands to one `class_schedules` row per date; conflicts are skipped and reported), and one-off **Makeup** schedules that replace a selected original occurrence within the next 7 days; the original weekly schedule resumes on its next occurrence. Makeup schedules may use a different teacher, room, subject, and time. **Move** a single schedule to another date/time; system reset (`RESET`) / delete.
+**Admin:** create/edit teachers (name and **optional mobile** `09xxxxxxxxx`; employee numbers are automatically assigned and read-only; usernames are generated internally, school email is not collected, and device PINs are assigned automatically; **active/inactive** status — only active teachers appear when creating schedules or enrolling in a semester; supplied or changed mobile numbers require SMS OTP verification), **semesters** (enroll teachers), classrooms, regular schedules with optional recurrence through semester end (None / Weekly / Mon–Wed / Tue–Thu / MWF / TTH / Custom weekdays — expands to one `class_schedules` row per date; conflicts are skipped and reported), and one-off **Makeup** schedules that replace a selected original occurrence within the next 7 days; the original weekly schedule resumes on its next occurrence. Makeup schedules may use a different teacher, room, subject, and time. **Move** a single schedule to another date/time; system reset (`RESET`) / delete.
 
 Migration `051` adds transactional employee-number allocation for manual and CSV
 registrations (`EMP-000001`, `EMP-000002`, ...; the numeric part grows beyond six
@@ -1106,7 +1106,7 @@ unexpected error interrupts the import, review the lists before retrying.
 | File | Required columns | Optional columns |
 |---|---|---|
 | Teachers | `name,phone` | None |
-| Semesters | `name,start_date,end_date` | `active` (`true` or `false`, defaults to `true`) |
+| Semesters | `name,start_date,end_date` | `active` (`true` or `false`, defaults to `false`. A successful active import replaces the previous active semester.) |
 | Schedules | `employee_number,semester,classroom,subject,date,start_time,end_time` | `recurrence,weekdays,kind,replaces_schedule_id` |
 
 For example, the following are three separate files; replace the sample
@@ -1158,6 +1158,8 @@ From **Admin → Classrooms**, select **View schedules** in the room's Schedules
 For a substitute, use **Admin → Schedules → Manage substitute** on the individual class. Choose a different active teacher enrolled in that semester, send the SMS code to their registered phone, and enter the code they provide within five minutes. The verified substitute uses their enrolled fingerprint or a separate admin-approved attendance SMS code at that room's scanner; their attendance activates AC for that class, while the original teacher remains identified on the schedule and is not automatically marked absent. The substitute cannot have an overlapping class, including an extended class. Before attendance is recorded and before the class ends, the admin may remove the substitution or confirm another substitute with a new code. Remove the substitution before moving the class. Legacy substitutions have no SMS confirmation and cannot start or adjust AC until verified; end any existing legacy substitute sessions before deploying migration `047`, then verify or remove those assignments. Existing physical AC state is not automatically verified or reset by the migration.
 
 **Devices:** Admin → Management → **Devices** registers scanners and manages their room assignment, display name, room target temperature, status polling interval, active state, and attendance scan/fingerprint enrollment permissions. Devices fetch these settings after connecting and during status polls; Wi-Fi/server/API credentials stay provisioned locally.
+
+**Current Temp:** Admin → **Classrooms** shows the last valid DHT reading reported by the paired classroom scanner. The classroom sketch sends an optional numeric `currentTemperature` in Celsius with `POST /api/device/status`. The portal shows a dash until a reading is saved.
 
 **Teacher:** no web dashboard or username/password sign-in. Existing mapped fingerprints can start attendance by scan up to 15 minutes before the scheduled class in an **active semester**; the scanner Faculty menu may provide schedule and AC functions when enabled.
 
@@ -1273,7 +1275,7 @@ The device scan API can be exercised with Bruno; legacy enrollment remains disab
 - Connection string stays on the server only.
 - Require `X-Device-Api-Key` on device routes.
 - Device PINs are short shared secrets assigned automatically to teachers; do not reuse admin passwords.
-- Password-reset tokens are SHA-256 hashed and expire after 15 minutes.
+- Recovery codes expire after five minutes and allow up to five verification attempts. Complete recovery on the same page where you requested the code. The server stores reset tokens as SHA-256 hashes and invalidates outstanding tokens when the recovery number changes.
 
 ---
 

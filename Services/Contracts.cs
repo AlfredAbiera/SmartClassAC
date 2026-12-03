@@ -11,11 +11,6 @@ public sealed class DefaultAdminOptions
     public string Password { get; set; } = string.Empty;
 }
 
-public sealed class PasswordResetOptions
-{
-    public string PublicBaseUrl { get; set; } = string.Empty;
-}
-
 public sealed class SchoolTimeOptions
 {
     public string TimeZoneId { get; set; } = string.Empty;
@@ -386,7 +381,7 @@ public sealed record EnrollFingerprintRequest(string PinCode, long TemplateId, s
 
 public sealed record DeviceScanRequest(long TemplateId, string? DeviceId);
 
-public sealed record DeviceStatusRequest(string? DeviceId);
+public sealed record DeviceStatusRequest(string? DeviceId, decimal? CurrentTemperature = null);
 
 public sealed record DeviceAdminRoomsRequest(string? DeviceId, string? AdminPin);
 
@@ -578,6 +573,8 @@ public interface IUserAccountRepository
     Task<bool> IsInitialAdminSetupRequiredAsync(CancellationToken cancellationToken = default);
     Task<bool> SetInitialAdminPhoneAsync(string phone, CancellationToken cancellationToken = default);
     Task<OperationResult> UpdateDefaultAdminPasswordAsync(long accountId, string passwordHash, CancellationToken cancellationToken = default);
+    Task<string?> GetAdminRecoveryPhoneAsync(long accountId);
+    Task<OperationResult> UpdateAdminRecoveryPhoneAsync(long accountId, string phone, string currentPasswordHash);
     Task<OperationResult> CreateTeacherAsync(CreateTeacherRequest request, string passwordHash, CancellationToken cancellationToken = default);
     Task<OperationResult> UpdateAdminTeacherAsync(UpdateAdminTeacherRequest request, string? passwordHash, CancellationToken cancellationToken = default);
     Task<OperationResult> SetTeacherDevicePinByEmployeeNumberAsync(string employeeNumber, string pinCode, CancellationToken cancellationToken = default);
@@ -597,6 +594,7 @@ public interface IUserAccountRepository
     Task<OperationResult> CreateSemesterAsync(CreateSemesterRequest request, CancellationToken cancellationToken = default);
     Task<OperationResult> UpdateSemesterAsync(UpdateSemesterRequest request, CancellationToken cancellationToken = default);
     Task<OperationResult> SetSemesterActiveAsync(long semesterId, bool isActive, CancellationToken cancellationToken = default);
+    Task<OperationResult> DeleteSemesterAsync(long semesterId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<TeacherSemesterEntry>> GetTeacherSemestersAsync(long? semesterId = null, CancellationToken cancellationToken = default);
     Task<OperationResult> EnrollTeacherInSemesterAsync(long teacherAccountId, long semesterId, CancellationToken cancellationToken = default);
     Task<OperationResult> UnenrollTeacherFromSemesterAsync(long teacherAccountId, long semesterId, CancellationToken cancellationToken = default);
@@ -647,7 +645,7 @@ public interface IUserAccountRepository
     Task<OperationResult> CreateBiometricDeviceAsync(CreateBiometricDeviceRequest request, CancellationToken cancellationToken = default);
     Task<OperationResult> UpdateBiometricDeviceAsync(UpdateBiometricDeviceRequest request, CancellationToken cancellationToken = default);
     Task<OperationResult> DeleteBiometricDeviceAsync(long id, CancellationToken cancellationToken = default);
-    Task<DeviceRoomStatusResult> GetDeviceRoomStatusAsync(string deviceId, DateOnly schoolDate, TimeOnly schoolTime, CancellationToken cancellationToken = default);
+    Task<DeviceRoomStatusResult> GetDeviceRoomStatusAsync(string deviceId, DateOnly schoolDate, TimeOnly schoolTime, CancellationToken cancellationToken = default, decimal? currentTemperature = null);
     /// <summary>
     /// Ends any active attendance in this device's classroom and sets AC Off (e.g. after sensor DELETEALL).
     /// Also clears any pending remote fingerprint-wipe flag for the device.
@@ -704,10 +702,15 @@ public interface IAuthService
     Task<OperationResult> CreateSemesterAsync(CreateSemesterRequest request);
     Task<OperationResult> UpdateSemesterAsync(UpdateSemesterRequest request);
     Task<OperationResult> SetSemesterActiveAsync(long semesterId, bool isActive);
+    Task<OperationResult> DeleteSemesterAsync(long semesterId);
     Task<IReadOnlyList<TeacherSemesterEntry>> GetTeacherSemestersAsync(long? semesterId = null);
     Task<OperationResult> EnrollTeacherInSemesterAsync(long teacherAccountId, long semesterId);
     Task<OperationResult> UnenrollTeacherFromSemesterAsync(long teacherAccountId, long semesterId);
     Task<OperationResult> RequestPasswordResetAsync(string phone);
+    OperationResult VerifyPasswordResetCode(string code);
+    Task<OperationResult> CompletePasswordResetAsync(string newPassword, string confirmPassword);
+    Task<string?> GetAdminRecoveryPhoneAsync();
+    Task<OperationResult> UpdateAdminRecoveryPhoneAsync(string phone, string currentPassword);
     Task<OperationResult> ResetPasswordAsync(string token, string newPassword, string confirmPassword);
     Task<TeacherProfileEntry?> GetMyTeacherProfileAsync();
     Task<OperationResult> UpdateMyTeacherProfileAsync(UpdateTeacherProfileRequest request);
