@@ -2380,11 +2380,17 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
         var fingerprints = new List<TeacherFingerprint>();
         await using var connection = await OpenConnectionAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = @"SELECT f.finger_position, f.template_identifier, d.device_id, b.template_identifier IS NOT NULL, r.state, r.id
+        command.CommandText = @"SELECT f.finger_position, f.template_identifier,
+                   COALESCE(deletion_device.device_id,
+                       (SELECT binding.device_id FROM fingerprint_template_device_bindings binding
+                        WHERE binding.fingerprint_template_id = f.id
+                        ORDER BY (binding.device_id = source_blob.source_device_id) DESC, binding.device_id LIMIT 1)),
+                   b.template_identifier IS NOT NULL, r.state, r.id
             FROM fingerprint_templates f
-            LEFT JOIN fingerprint_template_device_bindings d ON d.fingerprint_template_id = f.id
+            LEFT JOIN fingerprint_template_blobs source_blob ON source_blob.fingerprint_template_id = f.id
             LEFT JOIN fingerprint_slot_blocks b ON b.template_identifier = f.template_identifier
             LEFT JOIN fingerprint_deletion_requests r ON r.fingerprint_template_id = f.id
+            LEFT JOIN biometric_devices deletion_device ON deletion_device.id = r.device_id
             WHERE f.user_account_id = @teacher ORDER BY f.template_identifier;";
         command.Parameters.Add("@teacher", MySqlDbType.Int64).Value = teacherId;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);

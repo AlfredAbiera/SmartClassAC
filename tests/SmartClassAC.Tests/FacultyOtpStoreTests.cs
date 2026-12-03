@@ -20,6 +20,33 @@ namespace SmartClassAC.Tests;
 public sealed class FacultyOtpStoreTests
 {
     [MariaDbFact]
+    public async Task TeacherFingerprintListCountsOneFingerAcrossMultipleScanners()
+    {
+        await WithDatabase(async (_, connection, _) =>
+        {
+            await Execute(connection, """
+                INSERT INTO fingerprint_templates (id, user_account_id, finger_position, template_identifier)
+                VALUES (100, 1, 'Right thumb', 17);
+                INSERT INTO fingerprint_template_device_bindings (fingerprint_template_id, device_id)
+                VALUES (100, '1000000001'), (100, '1000000002');
+                INSERT INTO fingerprint_template_blobs (fingerprint_template_id, blob_id, protected_template, source_device_id)
+                VALUES (100, UUID(), X'00', '1000000002');
+                """);
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:SmartClassMariaDb"] = connection.ConnectionString
+            }).Build();
+            var repository = new MariaDbUserAccountRepository(configuration, Options.Create(new SchoolTimeOptions()));
+
+            var fingerprint = Assert.Single(await repository.GetTeacherFingerprintsAsync(1));
+            Assert.Equal("Right thumb", fingerprint.FingerPosition);
+            Assert.Equal(17, fingerprint.Slot);
+            Assert.Equal("1000000002", fingerprint.DeviceId);
+            Assert.Equal(1, Assert.Single(await repository.GetTeachersAsync()).FingerprintTemplateCount);
+        });
+    }
+
+    [MariaDbFact]
     public async Task DemoSeederCreatesClassroomsWithValidTargets()
     {
         await WithDatabase(async (_, connection, _) =>

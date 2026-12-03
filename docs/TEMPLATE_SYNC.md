@@ -209,6 +209,9 @@ Behavior and limits:
 
 ## Deleting a distributed fingerprint ("Delete everywhere")
 
+Fingerprint Management counts each enrolled finger once. Installing a copy
+on another scanner does not consume another finger slot for the teacher.
+
 To update an enrolled fingerprint, open **Teachers → Manage fingerprints** and
 select **Rescan / replace** on that finger. With upload and distribution
 enabled, confirm clearing the old fingerprint. Attendance matching for that
