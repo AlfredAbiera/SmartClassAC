@@ -79,7 +79,8 @@ internal sealed class FacultyDeviceAcStore(IConfiguration configuration)
                       AND (COALESCE(schedule.original_teacher_account_id, schedule.teacher_account_id) = schedule.teacher_account_id OR schedule.substitution_verified = TRUE)
                       AND schedule.classroom_id = a.classroom_id
                       AND schedule.schedule_date = @date
-                      AND @time >= schedule.start_time AND @time < schedule.end_time
+                      AND @time >= schedule.start_time
+                      AND @time < ADDTIME(schedule.end_time, SEC_TO_TIME(a.class_extension_minutes * 60))
                     LIMIT 1
                     FOR UPDATE;
                     """;

@@ -1010,6 +1010,10 @@ public sealed class FacultyOtpStoreTests
                 await extensions.ExtendAsync(device, token, secret, date, time));
             Assert.Equal(FacultyClassExtensionResult.AlreadyExtended,
                 await extensions.ExtendAsync(device, token, secret, date, time));
+            Assert.Equal(FacultyClassExtensionResult.AlreadyExtended,
+                await extensions.ExtendAsync(device, token, secret, date, new TimeOnly(10, 10)));
+            Assert.Equal(FacultyClassExtensionResult.NoActiveClass,
+                await extensions.ExtendAsync(device, token, secret, date, new TimeOnly(10, 30)));
             await using var verify = new MySqlCommand(
                 "SELECT class_extension_minutes FROM attendance_logs WHERE class_schedule_id = 1;", connection);
             Assert.Equal(30, Convert.ToInt32(await verify.ExecuteScalarAsync()));

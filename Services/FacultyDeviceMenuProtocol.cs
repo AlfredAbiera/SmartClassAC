@@ -60,20 +60,21 @@ internal static class FacultyDeviceMenuRoutes
         Func<HttpContext, IConfiguration, bool> isAuthorizedDevice)
     {
         app.MapPost(path, async (FacultyMenuRequest request, HttpContext context, IConfiguration configuration,
-            IOptions<SchoolTimeOptions> schoolTime, CancellationToken cancellationToken) =>
+            IOptions<SchoolTimeOptions> schoolTime, ILogger<FacultyDeviceMenuProtocol> logger, CancellationToken cancellationToken) =>
         {
             var failure = CheckAccess(app, context, configuration, isAuthorizedDevice);
             if (failure is not null) return failure;
             if (operation == "faculty_menu_ac_target" && !configuration.GetValue<bool>("FacultyOtp:EnableAcTargetApi"))
                 return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-            var response = await new FacultyDeviceMenuProtocol(configuration, schoolTime)
+            var response = await new FacultyDeviceMenuProtocol(configuration, schoolTime, logger)
                 .ExecuteAsync(operation, request, cancellationToken);
             return response is null ? Results.StatusCode(StatusCodes.Status403Forbidden) : Results.Json(response);
         }).WithMetadata(new RequestSizeLimitAttribute(2048));
     }
 }
 
-internal sealed class FacultyDeviceMenuProtocol(IConfiguration configuration, IOptions<SchoolTimeOptions> schoolTime)
+internal sealed class FacultyDeviceMenuProtocol(IConfiguration configuration, IOptions<SchoolTimeOptions> schoolTime,
+    ILogger<FacultyDeviceMenuProtocol>? logger = null)
 {
     public async Task<FacultyOtpResponse?> ExecuteAsync(string operation, FacultyMenuRequest request,
         CancellationToken cancellationToken = default)
@@ -136,6 +137,10 @@ internal sealed class FacultyDeviceMenuProtocol(IConfiguration configuration, IO
                 var result = await new FacultyDeviceAcStore.FacultyDeviceClassExtensionStore(configuration).ExtendAsync(
                     request.DeviceId!, request.Value!, secret, DateOnly.FromDateTime(now),
                     TimeOnly.FromDateTime(now), cancellationToken);
+                if (result == FacultyClassExtensionResult.NoActiveClass)
+                    logger?.LogInformation(
+                        "Class extension on scanner {DeviceId}: no open attendance matched the signed-in teacher, assigned room, and school time {SchoolTime:yyyy-MM-dd HH:mm:ss}.",
+                        request.DeviceId, now);
                 content = result switch
                 {
                     FacultyClassExtensionResult.Extended => "extended\n",
