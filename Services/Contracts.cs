@@ -446,7 +446,10 @@ public sealed record FingerprintTeacherMatch(long TeacherAccountId, string Displ
 public sealed record FingerprintSlotInspection(long Slot, bool IsBlocked, string? TeacherName, bool? TeacherIsActive);
 
 public sealed record TeacherFingerprint(string FingerPosition, long Slot, string? DeviceId, bool IsBlocked,
-    string? DeletionState = null, string? DeletionRequestId = null);
+    string? DeletionState = null, string? DeletionRequestId = null)
+{
+    public IReadOnlyList<string> DeviceIds { get; init; } = Array.Empty<string>();
+}
 
 public static class FingerprintReplacementAvailability
 {

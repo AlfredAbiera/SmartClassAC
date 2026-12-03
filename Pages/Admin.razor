@@ -886,7 +886,15 @@
                     <div class="fingerprint-item">
                         <div class="fingerprint-item-details">
                             <strong>@fingerprint.FingerPosition</strong>
-                            <span>Slot @fingerprint.Slot · @(fingerprint.DeviceId ?? "Legacy, not scanner-bound")</span>
+                            <span>Slot @fingerprint.Slot</span>
+                            @if (fingerprint.DeviceIds.Count > 0)
+                            {
+                                <span>@(fingerprint.DeviceIds.Count == 1 ? "Device" : "Devices") · @string.Join(", ", fingerprint.DeviceIds)</span>
+                            }
+                            else
+                            {
+                                <span>@(fingerprint.DeviceId ?? "No scanner binding")</span>
+                            }
                             @if (fingerprint.IsBlocked) { <span class="status-badge rejected">Blocked</span> }
                             @if (fingerprint.DeletionState is not null) { <span class="status-badge pending">Deletion: @fingerprint.DeletionState</span> }
                             @if (replacementUnavailableReason is not null)

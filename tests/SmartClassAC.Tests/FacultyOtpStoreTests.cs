@@ -42,6 +42,7 @@ public sealed class FacultyOtpStoreTests
             Assert.Equal("Right thumb", fingerprint.FingerPosition);
             Assert.Equal(17, fingerprint.Slot);
             Assert.Equal("1000000002", fingerprint.DeviceId);
+            Assert.Equal(new[] { "1000000001", "1000000002" }, fingerprint.DeviceIds);
             Assert.Equal(1, Assert.Single(await repository.GetTeachersAsync()).FingerprintTemplateCount);
         });
     }
