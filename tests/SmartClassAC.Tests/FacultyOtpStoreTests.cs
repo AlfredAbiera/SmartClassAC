@@ -980,7 +980,7 @@ public sealed class FacultyOtpStoreTests
             {
                 ["ConnectionStrings:SmartClassMariaDb"] = connection.ConnectionString
             }).Build();
-            var extensions = new FacultyDeviceAcStore.FacultyDeviceClassExtensionStore(configuration);
+            var extensions = new FacultyDeviceAcStore.FacultyDeviceClassExtensionStore(configuration, NullLogger.Instance);
             var date = new DateOnly(2026, 3, 1);
             var time = new TimeOnly(9, 30);
 

@@ -134,7 +134,7 @@ internal sealed class FacultyDeviceMenuProtocol(IConfiguration configuration, IO
             else if (extend)
             {
                 var now = SchoolClock.GetNow(schoolTime.Value);
-                var result = await new FacultyDeviceAcStore.FacultyDeviceClassExtensionStore(configuration).ExtendAsync(
+                var result = await new FacultyDeviceAcStore.FacultyDeviceClassExtensionStore(configuration, logger).ExtendAsync(
                     request.DeviceId!, request.Value!, secret, DateOnly.FromDateTime(now),
                     TimeOnly.FromDateTime(now), cancellationToken);
                 if (result == FacultyClassExtensionResult.NoActiveClass)

@@ -44,7 +44,7 @@ internal sealed class FacultyDeviceAcStore(IConfiguration configuration)
         return info;
     }
 
-    internal sealed class FacultyDeviceClassExtensionStore(IConfiguration configuration)
+    internal sealed class FacultyDeviceClassExtensionStore(IConfiguration configuration, ILogger? logger = null)
     {
         public async Task<FacultyClassExtensionResult> ExtendAsync(
             string deviceId, string sessionToken, byte[] secret, DateOnly schoolDate, TimeOnly schoolTime,
@@ -100,6 +100,7 @@ internal sealed class FacultyDeviceAcStore(IConfiguration configuration)
 
                 if (activeClass is not { } currentClass)
                 {
+                    await LogAttendanceMismatchAsync(connection, transaction, deviceId, teacherId.Value, cancellationToken);
                     await transaction.RollbackAsync(cancellationToken);
                     return FacultyClassExtensionResult.NoActiveClass;
                 }
@@ -170,6 +171,42 @@ internal sealed class FacultyDeviceAcStore(IConfiguration configuration)
             {
                 await transaction.RollbackAsync(cancellationToken);
                 throw;
+            }
+        }
+
+        private async Task LogAttendanceMismatchAsync(MySqlConnection connection, MySqlTransaction transaction,
+            string deviceId, long teacherId, CancellationToken cancellationToken)
+        {
+            if (logger is null)
+                return;
+
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                SELECT d.classroom_id, a.id, a.classroom_id, a.status, a.time_out_utc IS NOT NULL,
+                       a.class_schedule_id, s.teacher_account_id, s.classroom_id, s.schedule_date,
+                       s.start_time, s.end_time, a.class_extension_minutes,
+                       COALESCE(s.original_teacher_account_id, s.teacher_account_id) <> s.teacher_account_id
+                           AND s.substitution_verified = FALSE,
+                       a.time_in_utc
+                FROM biometric_devices d
+                LEFT JOIN attendance_logs a ON a.teacher_account_id = @teacher
+                LEFT JOIN class_schedules s ON s.id = a.class_schedule_id
+                WHERE d.device_id = @device
+                ORDER BY (a.status = 'Active' AND a.time_out_utc IS NULL AND a.classroom_id = d.classroom_id) DESC,
+                         a.time_in_utc DESC, a.id DESC
+                LIMIT 1;
+                """;
+            command.Parameters.Add("@device", MySqlDbType.VarChar).Value = deviceId;
+            command.Parameters.Add("@teacher", MySqlDbType.Int64).Value = teacherId;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                logger.LogInformation(
+                    "Class extension check: scanner {DeviceId}, signed-in teacher {TeacherId}, assigned room {AssignedRoom}, attendance {AttendanceId}, attendance room {AttendanceRoom}, status {AttendanceStatus}, timed out {TimedOut}, schedule {ScheduleId}, scheduled teacher {ScheduledTeacher}, scheduled room {ScheduledRoom}, date {ScheduleDate:yyyy-MM-dd}, start {StartTime}, end {EndTime}, extension minutes {ExtensionMinutes}, unverified substitution {UnverifiedSubstitution}, time-in {TimeIn:yyyy-MM-dd HH:mm:ss}.",
+                    deviceId, teacherId, reader.GetValue(0), reader.GetValue(1), reader.GetValue(2), reader.GetValue(3),
+                    reader.GetBoolean(4), reader.GetValue(5), reader.GetValue(6), reader.GetValue(7), reader.GetValue(8),
+                    reader.GetValue(9), reader.GetValue(10), reader.GetValue(11), reader.GetValue(12), reader.GetValue(13));
             }
         }
     }
