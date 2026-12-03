@@ -10,7 +10,8 @@ public sealed record EnrollmentChallengeIssueResult(byte[]? Challenge, string? E
 /// </summary>
 public sealed class EnrollmentChallengeStore
 {
-    private const int LifetimeSeconds = 120;
+    internal const int LifetimeSeconds = 120;
+    internal const string UnknownDeviceError = "Unknown, inactive, or unpaired device.";
     private const int MaxOutstandingPerDevice = 16;
     private readonly string _connectionString;
 
@@ -38,7 +39,7 @@ public sealed class EnrollmentChallengeStore
         {
             await transaction.RollbackAsync(cancellationToken);
             CryptographicOperations.ZeroMemory(challenge);
-            return new EnrollmentChallengeIssueResult(null, "Unknown, inactive, or unpaired device.");
+            return new EnrollmentChallengeIssueResult(null, UnknownDeviceError);
         }
         await using (var cleanup = connection.CreateCommand())
         {

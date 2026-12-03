@@ -92,6 +92,9 @@ internal sealed class EnrollmentLocalProvisioning
                 1146 or 1054 => "Required table or column is missing. Apply the portal migrations to the intended database.",
                 _ => "Check database availability, permissions and schema. Do not change the master key."
             }),
+        CryptographicException crypto when crypto.Message == EnrollmentDeviceCredentialStore.MasterKeyMismatch =>
+            "The enrollment master key does not match the database used by this process. Verify the database connection and " +
+            "load that database's original EnrollmentSecurity:MasterKey under the account and environment running this script. Do not regenerate it.",
         CryptographicException => "Enrollment key protection verification failed. The master key may not match this database, " +
             "or a stored scanner key may be damaged. Restore the original master key; do not regenerate it.",
         InvalidOperationException operation when operation.Message is

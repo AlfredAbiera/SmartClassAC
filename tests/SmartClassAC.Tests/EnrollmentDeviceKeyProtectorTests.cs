@@ -28,6 +28,15 @@ public sealed class EnrollmentDeviceKeyProtectorTests
     }
 
     [Fact]
+    public void ProvisioningDiagnostic_DistinguishesDatabaseMasterKeyMismatch()
+    {
+        var failure = EnrollmentLocalProvisioning.DescribeFailure(
+            new CryptographicException(EnrollmentDeviceCredentialStore.MasterKeyMismatch));
+        Assert.Contains("does not match the database", failure);
+        Assert.Contains("account and environment", failure);
+    }
+
+    [Fact]
     public void Protector_EncryptsWithUniqueNoncesAndBindsDevice()
     {
         var master = RandomNumberGenerator.GetBytes(32);

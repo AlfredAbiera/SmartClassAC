@@ -325,7 +325,13 @@ internal static class EnrollmentRecoveryRoutes
 
             var result = await new EnrollmentChallengeStore(configuration).IssueAsync(request.DeviceId!, operation, cancellationToken);
             if (result.Challenge is null)
-                return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+            {
+                if (result.Error == EnrollmentChallengeStore.UnknownDeviceError)
+                    return Results.Json(new { error = result.Error }, statusCode: StatusCodes.Status404NotFound);
+
+                context.Response.Headers.RetryAfter = EnrollmentChallengeStore.LifetimeSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return Results.Json(new { error = result.Error }, statusCode: StatusCodes.Status429TooManyRequests);
+            }
             return Results.Json(new { challenge = Convert.ToHexString(result.Challenge).ToLowerInvariant() });
         }).WithMetadata(new RequestSizeLimitAttribute(2048));
     }

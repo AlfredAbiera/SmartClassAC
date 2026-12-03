@@ -9,6 +9,7 @@ namespace SmartClassAC.Services;
 /// </summary>
 internal sealed class EnrollmentDeviceCredentialStore
 {
+    internal const string MasterKeyMismatch = "The enrollment key protection key does not match the configured database.";
     private readonly string _connectionString;
 
     public EnrollmentDeviceCredentialStore(IConfiguration configuration)
@@ -126,7 +127,7 @@ internal sealed class EnrollmentDeviceCredentialStore
         var stored = await command.ExecuteScalarAsync(cancellationToken);
         if (stored is null && !initialize) return;
         if (stored is not byte[] check || !CryptographicOperations.FixedTimeEquals(expected, check))
-            throw new CryptographicException("The enrollment key protection key does not match the configured database.");
+            throw new CryptographicException(MasterKeyMismatch);
     }
 
     private static void ValidateDeviceId(string deviceId)
