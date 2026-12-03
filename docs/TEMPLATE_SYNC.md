@@ -144,8 +144,11 @@ Behavior:
   `TemplateUploadAdapter`).
 - Upload failure is logged and never affects the completed enrollment;
   resumed recoveries do not re-upload. The server accepts a retried upload
-  from the same bound scanner, but no automatic retry trigger exists yet —
-  re-enrolling (replacement) or a future manual trigger covers gaps.
+  from the same bound scanner. Registration firmware 1.0.2 can retry a failed
+  upload over USB serial with `SC-UPLOAD-RETRY <slot>`. Use the slot reported
+  by the failed enrollment on that same registration scanner. The command
+  reads the stored template and logs the HTTP status if upload fails.
+  Failed uploads are retried manually.
 - Template bytes are zeroized in RAM after the attempt.
 
 ## Firmware: dedicated registration device

@@ -55,7 +55,7 @@
 #include "template_upload.h"
 #include "template_install.h"
 
-const char* FIRMWARE_VERSION = "1.0.1";
+const char* FIRMWARE_VERSION = "1.0.2";
 
 // --- device config: must match the portal deployment -----------------------
 const char* ssid = "WiFi_Nang_Laroza";
@@ -714,7 +714,10 @@ struct TemplateUploadAdapter {
     int httpCode = -1;
     String payload = String("{\"deviceId\":\"") + deviceId + "\"}";
     if (!httpPostJson("/api/device/fingerprint/template/upload/challenge", payload, response, httpCode, false) ||
-        httpCode != 200) return false;
+        httpCode != 200) {
+      Serial.printf("Template upload challenge failed: HTTP %d.\n", httpCode);
+      return false;
+    }
     String text = extractJsonString(response, "challenge");
     return EnrollmentRecovery::decodeHex(text.c_str(), text.length(), challenge, EnrollmentAuth::ChallengeSize);
   }
@@ -740,7 +743,10 @@ struct TemplateUploadAdapter {
     String response;
     int httpCode = -1;
     if (!httpPostJson("/api/device/fingerprint/template/upload", payload, response, httpCode, false) ||
-        httpCode != 200) return false;
+        httpCode != 200) {
+      Serial.printf("Template upload request failed: HTTP %d.\n", httpCode);
+      return false;
+    }
     String escapedBody = extractJsonString(response, "body");
     String tagHex = extractJsonString(response, "tag");
     return EnrollmentRecovery::decodeJsonBody(escapedBody.c_str(), escapedBody.length(),
@@ -1155,6 +1161,28 @@ void retireOrphanDevice(const String& expectedId) {
 }
 
 void handleSerialCommand(const String& line) {
+  if (line.startsWith("SC-UPLOAD-RETRY ")) {
+    String slotText = line.substring(sizeof("SC-UPLOAD-RETRY ") - 1);
+    unsigned long slot = 0;
+    for (size_t i = 0; i < slotText.length(); ++i) {
+      char digit = slotText[i];
+      if (digit < '0' || digit > '9' || slot > UINT16_MAX / 10) {
+        Serial.println("Usage: SC-UPLOAD-RETRY <slot>");
+        return;
+      }
+      slot = slot * 10 + (digit - '0');
+    }
+    if (slot == 0 || slot > UINT16_MAX) {
+      Serial.println("Usage: SC-UPLOAD-RETRY <slot>");
+      return;
+    }
+    if (!isDevicePaired() || !serverOnline || !enrollmentJournalIsClear()) {
+      Serial.println("Template upload retry requires a paired, online scanner with a clear enrollment journal.");
+      return;
+    }
+    uploadEnrolledTemplate(static_cast<uint16_t>(slot));
+    return;
+  }
   if (line.equals("SC-RETIRE-INFO")) {
     String id = retirementBlocked ? retirementDeviceId : String(deviceId);
     Serial.printf("SC-RETIRE-INFO 1 %s %s\n", id.length() > 0 ? id.c_str() : "unpaired", baseUrl);
@@ -1190,6 +1218,7 @@ void handleSerialCommand(const String& line) {
   if (line.equalsIgnoreCase("HELP")) {
     Serial.printf("SmartClass registration device %s\n", FIRMWARE_VERSION);
     Serial.println("Commands: STATUS | SC-PAIR <adminPin> <code> | HELP");
+    Serial.println("Retry failed template uploads: SC-UPLOAD-RETRY <slot>");
     Serial.println("Key provisioning: run scripts\\provision-enrollment-key.ps1 (SC-KEY protocol).");
     Serial.println("Enrollment starts automatically when the portal authorizes one.");
     return;
