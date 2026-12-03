@@ -33,9 +33,7 @@ internal static class FingerprintTemplateSyncRoutes
                 if (!isAuthorizedDevice(context, configuration)) return Results.Unauthorized();
                 if (!EnrollmentMessageAuthentication.IsValidDeviceId(request.DeviceId)) return Results.BadRequest();
                 var challenge = await new EnrollmentChallengeStore(configuration).IssueAsync(request.DeviceId!, purpose, cancellationToken);
-                return challenge.Challenge is null
-                    ? Results.StatusCode(StatusCodes.Status429TooManyRequests)
-                    : Results.Json(new { challenge = Convert.ToHexString(challenge.Challenge).ToLowerInvariant() });
+                return EnrollmentRecoveryRoutes.ChallengeResponse(context, challenge);
             }).WithMetadata(new RequestSizeLimitAttribute(2048));
 
             app.MapPost(route, async (FingerprintTemplateSyncMessage request, HttpContext context,

@@ -324,16 +324,19 @@ internal static class EnrollmentRecoveryRoutes
                 return Results.BadRequest();
 
             var result = await new EnrollmentChallengeStore(configuration).IssueAsync(request.DeviceId!, operation, cancellationToken);
-            if (result.Challenge is null)
-            {
-                if (result.Error == EnrollmentChallengeStore.UnknownDeviceError)
-                    return Results.Json(new { error = result.Error }, statusCode: StatusCodes.Status404NotFound);
-
-                context.Response.Headers.RetryAfter = EnrollmentChallengeStore.LifetimeSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                return Results.Json(new { error = result.Error }, statusCode: StatusCodes.Status429TooManyRequests);
-            }
-            return Results.Json(new { challenge = Convert.ToHexString(result.Challenge).ToLowerInvariant() });
+            return ChallengeResponse(context, result);
         }).WithMetadata(new RequestSizeLimitAttribute(2048));
+    }
+
+    internal static IResult ChallengeResponse(HttpContext context, EnrollmentChallengeIssueResult result)
+    {
+        if (result.Challenge is not null)
+            return Results.Json(new { challenge = Convert.ToHexString(result.Challenge).ToLowerInvariant() });
+        if (result.Error == EnrollmentChallengeStore.UnknownDeviceError)
+            return Results.Json(new { error = result.Error }, statusCode: StatusCodes.Status404NotFound);
+
+        context.Response.Headers.RetryAfter = EnrollmentChallengeStore.LifetimeSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Results.Json(new { error = result.Error }, statusCode: StatusCodes.Status429TooManyRequests);
     }
 }
 
