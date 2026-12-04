@@ -1713,7 +1713,7 @@ public sealed class FacultyOtpStoreTests
     }
 
     [MariaDbFact]
-    public async Task MissingTimeOutReconciliationWaitsForExtendedClassEnd()
+    public async Task MissingTimeOutReconciliationWaitsForGraceAfterExtendedClassEnd()
     {
         await WithDatabase(async (_, connection, _) =>
         {
@@ -1730,11 +1730,18 @@ public sealed class FacultyOtpStoreTests
             {
                 ["ConnectionStrings:SmartClassMariaDb"] = connection.ConnectionString
             }).Build();
-            var options = new SchoolTimeOptions { MissingTimeOutGraceMinutes = 0 };
+            var options = new SchoolTimeOptions();
             var repository = new MariaDbUserAccountRepository(configuration, Options.Create(options));
             var date = new DateOnly(2026, 3, 1);
-            Assert.Equal(0, await repository.ReconcileAttendanceOutcomesAsync(date, new TimeOnly(10, 29)));
-            Assert.Equal(1, await repository.ReconcileAttendanceOutcomesAsync(date, new TimeOnly(10, 30)));
+            Assert.Equal(0, await repository.ReconcileAttendanceOutcomesAsync(date, new TimeOnly(10, 30)));
+            var open = Assert.Single(await repository.GetAttendanceLogsAsync());
+            Assert.False(open.IsAwaitingTimeOut(date.ToDateTime(new TimeOnly(10, 29, 59))));
+            Assert.True(open.IsAwaitingTimeOut(date.ToDateTime(new TimeOnly(10, 30))));
+            Assert.Equal(0, await repository.ReconcileAttendanceOutcomesAsync(date, new TimeOnly(10, 44, 59)));
+            Assert.Empty(await repository.ClaimMissingTimeOutNotificationsAsync());
+            Assert.Equal(1, await repository.ReconcileAttendanceOutcomesAsync(date, new TimeOnly(10, 45)));
+            var closed = Assert.Single(await repository.GetAttendanceLogsAsync());
+            Assert.False(closed.IsAwaitingTimeOut(date.ToDateTime(new TimeOnly(10, 45))));
             await using (var verify = new MySqlCommand(
                 "SELECT status, outcome FROM attendance_logs WHERE class_schedule_id = 1;", connection))
             await using (var reader = await verify.ExecuteReaderAsync())
@@ -1751,6 +1758,17 @@ public sealed class FacultyOtpStoreTests
                 WHERE class_schedule_id=1;
                 """);
             Assert.Equal("09123456789", Assert.Single(await repository.ClaimMissingTimeOutNotificationsAsync()).TeacherPhone);
+
+            await Execute(connection, """
+                INSERT INTO class_schedules
+                    (id, teacher_account_id, classroom_id, classroom_name, subject_name, schedule_date, start_time, end_time)
+                VALUES (2, 1, 1, 'Room A', 'Evening', '2026-03-01', '22:30:00', '23:20:00');
+                INSERT INTO attendance_logs
+                    (class_schedule_id, teacher_account_id, classroom_id, status, class_extension_minutes)
+                VALUES (2, 1, 1, 'Active', 30);
+                """);
+            Assert.Equal(0, await repository.ReconcileAttendanceOutcomesAsync(date.AddDays(1), new TimeOnly(0, 4, 59)));
+            Assert.Equal(1, await repository.ReconcileAttendanceOutcomesAsync(date.AddDays(1), new TimeOnly(0, 5)));
         });
     }
 

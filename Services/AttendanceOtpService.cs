@@ -182,7 +182,6 @@ internal sealed class AttendanceOtpService(
         var end = candidate.Date.ToDateTime(candidate.End);
         if (action == "out")
             return candidate.IsOpen && now >= start.AddMinutes(-15) &&
-                now.Date <= start.Date &&
                 now < end.AddMinutes(candidate.ExtensionMinutes + Math.Clamp(schoolTime.Value.MissingTimeOutGraceMinutes, 0, 29))
                 ? candidate : null;
         if (now < start.AddMinutes(-15) || now >= end || candidate.IsOpen ||

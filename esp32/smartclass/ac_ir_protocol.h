@@ -2,7 +2,7 @@
 #include "faculty_menu.h"
 
 namespace AcIr {
-constexpr uint32_t PollIntervalMs = 5000;
+constexpr uint32_t PollIntervalMs = 2000;
 inline bool pollDue(uint32_t now, uint32_t last) {
   return static_cast<uint32_t>(now - last) >= PollIntervalMs;
 }

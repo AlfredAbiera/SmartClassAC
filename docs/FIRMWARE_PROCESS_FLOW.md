@@ -164,7 +164,7 @@ is uncertain, reopen AC info to refresh rather than blindly retrying.
 2. The admin sets the physical AC to the current portal target and confirms
    reconciliation for that boot and room.
 3. While on the normal scanning screen, the scanner checks for pending steps
-   at a five-second interval. Network requests and other scanner work add
+   at a two-second interval. Network requests and other scanner work add
    latency. Every degree is a separate authenticated claim and completion.
 4. A successfully claimed step sends NEC 32-bit `0x08E7A857` for up or
    `0x08E7906F` for down on GPIO23. These are relative commands, not a measured

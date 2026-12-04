@@ -305,7 +305,7 @@ temperature steps while attendance power is assumed off.
 ### 3.7.2 Claim-send-complete algorithm
 
 ```text
-every 5 seconds while paired, online, in SCANNING state, and not halted:
+every 2 seconds while paired, online, in SCANNING state, and not halted:
     if this boot has not been registered:
         register a fresh boot identifier with the server
         if registration fails:

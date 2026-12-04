@@ -315,7 +315,13 @@ public sealed record AttendanceLogEntry(
     DateTime? TimeOut,
     string VerificationMethod,
     string Status,
-    string? Outcome);
+    string? Outcome)
+{
+    public DateTime? EffectiveClassEnd { get; init; }
+
+    public bool IsAwaitingTimeOut(DateTime schoolNow) =>
+        Status == "Active" && TimeOut is null && EffectiveClassEnd is DateTime end && schoolNow >= end;
+}
 
 public sealed record MissingTimeOutNotification(
     long AttendanceId,

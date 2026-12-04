@@ -1758,10 +1758,12 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
         await using var command = connection.CreateCommand();
         command.CommandText = @"
             SELECT a.id, a.teacher_account_id, teacher.display_name, a.classroom_id, classroom.name,
-                   a.time_in_utc, a.time_out_utc, a.verification_method, a.status, a.outcome
+                   a.time_in_utc, a.time_out_utc, a.verification_method, a.status, a.outcome,
+                   TIMESTAMPADD(MINUTE, a.class_extension_minutes, TIMESTAMP(s.schedule_date, s.end_time))
             FROM attendance_logs a
             INNER JOIN user_accounts teacher ON teacher.id = a.teacher_account_id
             INNER JOIN classrooms classroom ON classroom.id = a.classroom_id
+            LEFT JOIN class_schedules s ON s.id = a.class_schedule_id
             WHERE (@teacherId IS NULL OR a.teacher_account_id = @teacherId)
             ORDER BY a.time_in_utc DESC;";
         command.Parameters.AddWithValue("@teacherId", (object?)teacherAccountId ?? DBNull.Value);
@@ -1778,7 +1780,10 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
                 ReadLocalOrNull(reader, 6),
                 reader.GetString(7),
                 reader.GetString(8),
-                reader.IsDBNull(9) ? null : reader.GetString(9)));
+                reader.IsDBNull(9) ? null : reader.GetString(9))
+            {
+                EffectiveClassEnd = reader.IsDBNull(10) ? null : reader.GetDateTime(10)
+            });
         }
         return items;
     }
@@ -2064,15 +2069,9 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
                 INNER JOIN class_schedules s ON s.id = a.class_schedule_id
                 WHERE a.time_out_utc IS NULL
                   AND a.status = 'Active'
-                  AND (
-                        s.schedule_date < @schoolDate
-                     OR (
-                            s.schedule_date = @schoolDate
-                        AND ADDTIME(
-                            ADDTIME(s.end_time, SEC_TO_TIME(a.class_extension_minutes * 60)),
-                            SEC_TO_TIME(@missingGraceSeconds)) <= @schoolTime
-                     )
-                  )
+                  AND s.schedule_date <= @schoolDate
+                  AND TIMESTAMPADD(SECOND, a.class_extension_minutes * 60 + @missingGraceSeconds,
+                        TIMESTAMP(s.schedule_date, s.end_time)) <= TIMESTAMP(@schoolDate, @schoolTime)
                 FOR UPDATE;";
             findMissing.Parameters.Add("@schoolDate", MySqlDbType.Date).Value = schoolDate;
             findMissing.Parameters.Add("@schoolTime", MySqlDbType.Time).Value = schoolTime;

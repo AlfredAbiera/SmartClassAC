@@ -259,6 +259,8 @@ flowchart TD
 Attendance status is `Active` or `Completed`; outcomes include `OnTime`,
 `Late`, `Absent`, and `MissingTimeOut`. The default late and missing-time-out
 grace periods are each 15 minutes, configurable through `SchoolTime`.
+An approved class extension shifts the missing-time-out deadline to the
+extended end plus the full grace period, including across midnight.
 An eligible fingerprint scan may start attendance and request AC from exactly
 15 minutes before class, including across midnight; it is recorded as on time.
 The scheduled end, buzzer timing, and missing-time-out deadline do not move.

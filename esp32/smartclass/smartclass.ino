@@ -76,6 +76,7 @@ struct EnrollmentSensorAdapter;
 // Also print/show via Serial boot banner, LCD splash, and STATUS command.
 // Changelog:
 //
+//   1.6.73 2026-12-04  Check for AC IR commands every two seconds.
 //   1.6.72 2026-12-03  Play a short startup chime on the buzzer after boot.
 //   1.6.71 2026-12-03  Clear queued distributed-template removals from sensors.
 //   1.6.70 2026-12-02  Add background template distribution installs to scanners.
@@ -103,7 +104,7 @@ struct EnrollmentSensorAdapter;
 //   1.6.48 2026-11-08  Authenticate Faculty login with server SMS OTP.
 //   1.6.47 2026-11-08  Remove boot SMS sending.
 // ---------------------------------------------------------------------------
-const char* FIRMWARE_VERSION = "1.6.72";
+const char* FIRMWARE_VERSION = "1.6.73";
 
 // USB Serial Monitor MUST match this baud (115200). Boxes/diamonds = wrong baud
 // or fingerprint TX wired to GPIO1/3 (USB UART) instead of FINGERPRINT_RX/TX.
