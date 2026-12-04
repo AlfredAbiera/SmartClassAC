@@ -353,7 +353,13 @@
                                     <td>@schedule.ClassroomName</td>
                                     <td>@schedule.SubjectName</td>
                                     <td>@schedule.ScheduleDate.ToString("MMM d, yyyy")</td>
-                                    <td>@schedule.StartTime.ToString("HH:mm") – @schedule.EndTime.ToString("HH:mm")</td>
+                                    <td>
+                                        @schedule.StartTime.ToString("HH:mm") – @schedule.EffectiveEndTime.ToString("HH:mm")
+                                        @if (schedule.ExtensionMinutes > 0)
+                                        {
+                                            <small>+@schedule.ExtensionMinutes min extension</small>
+                                        }
+                                    </td>
                                     <td class="table-actions"><div class="table-action-group"><button type="button" class="table-action" title="Attendance SMS code" aria-label="Attendance SMS code" @onclick="() => OpenAttendanceOtp(schedule)"><i class="fas fa-mobile-screen"></i></button><button type="button" class="table-action" title="Manage substitute" aria-label="Manage substitute" @onclick="() => OpenSubstitution(schedule)"><i class="fas fa-user-tag"></i></button><button type="button" class="table-action" title="Move" aria-label="Move schedule" @onclick='() => OpenMoveSchedule(schedule)'><i class="fas fa-calendar-day"></i></button><button type="button" class="table-action danger" title="Delete" aria-label="Delete schedule" @onclick='() => OpenDelete("schedule", schedule.Id, $"{schedule.SubjectName} · {schedule.ClassroomName} · {schedule.ScheduleDate:MMM d, yyyy} {schedule.StartTime:HH\\:mm}")'><i class="fas fa-trash"></i></button></div></td>
                                 </tr>
                             }
@@ -1644,7 +1650,7 @@
                     ContainsIgnoreCase(schedule.ClassroomName, term) ||
                     ContainsIgnoreCase(schedule.SubjectName, term) ||
                     ContainsIgnoreCase(schedule.ScheduleDate.ToString("MMM d, yyyy"), term) ||
-                    ContainsIgnoreCase($"{schedule.StartTime:HH\\:mm} – {schedule.EndTime:HH\\:mm}", term));
+                    ContainsIgnoreCase($"{schedule.StartTime:HH\\:mm} – {schedule.EffectiveEndTime:HH\\:mm}", term));
             }
 
             return query.ToList();
@@ -1778,6 +1784,19 @@
         }
     }
 
+    private async Task RefreshSchedulesAsync()
+    {
+        try
+        {
+            schedules = (await AuthService.GetSchedulesAsync()).ToList();
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Admin schedule refresh failed.");
+        }
+    }
+
     private async Task RunLiveRefreshLoopAsync(CancellationToken cancellationToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(4));
@@ -1788,6 +1807,10 @@
                 if (active is "overview" or "classrooms" or "attendance")
                 {
                     await RefreshLiveStateAsync();
+                }
+                else if (active == "schedules" && !isLoading)
+                {
+                    await RefreshSchedulesAsync();
                 }
                 if (fingerprintTeacher is not null)
                 {
@@ -1909,6 +1932,10 @@
         if (section is "overview" or "classrooms" or "devices" or "attendance")
         {
             await RefreshLiveStateAsync();
+        }
+        else if (section == "schedules")
+        {
+            await RefreshSchedulesAsync();
         }
     }
 

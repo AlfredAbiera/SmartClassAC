@@ -180,7 +180,11 @@ public sealed record ScheduleDirectoryEntry(
     TimeOnly StartTime,
     TimeOnly EndTime,
     long? ReplacesScheduleId = null,
-    bool SubstitutionVerified = false);
+    bool SubstitutionVerified = false)
+{
+    public int ExtensionMinutes { get; init; }
+    public TimeOnly EffectiveEndTime => EndTime.AddMinutes(ExtensionMinutes);
+}
 
 public sealed record SemesterEntry(long Id, string Name, DateOnly StartDate, DateOnly EndDate, bool IsActive);
 public sealed record CreateSemesterRequest(string Name, DateOnly StartDate, DateOnly EndDate, bool IsActive = true);

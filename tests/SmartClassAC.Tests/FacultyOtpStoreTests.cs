@@ -981,8 +981,13 @@ public sealed class FacultyOtpStoreTests
                 ["ConnectionStrings:SmartClassMariaDb"] = connection.ConnectionString
             }).Build();
             var extensions = new FacultyDeviceAcStore.FacultyDeviceClassExtensionStore(configuration, NullLogger.Instance);
+            var repository = new MariaDbUserAccountRepository(configuration, Options.Create(new SchoolTimeOptions()));
             var date = new DateOnly(2026, 3, 1);
             var time = new TimeOnly(9, 30);
+
+            var before = Assert.Single(await repository.GetSchedulesAsync(), schedule => schedule.Id == 1);
+            Assert.Equal(0, before.ExtensionMinutes);
+            Assert.Equal(new TimeOnly(10, 0), before.EffectiveEndTime);
 
             Assert.Equal(FacultyClassExtensionResult.NoActiveClass,
                 await extensions.ExtendAsync(device, token, secret, date, new TimeOnly(8, 59)));
@@ -1008,6 +1013,11 @@ public sealed class FacultyOtpStoreTests
                 """);
             Assert.Equal(FacultyClassExtensionResult.Extended,
                 await extensions.ExtendAsync(device, token, secret, date, time));
+            var after = Assert.Single(await repository.GetSchedulesAsync(), schedule => schedule.Id == 1);
+            Assert.Equal(30, after.ExtensionMinutes);
+            Assert.Equal(new TimeOnly(10, 0), after.EndTime);
+            Assert.Equal(new TimeOnly(10, 30), after.EffectiveEndTime);
+
             Assert.Equal(FacultyClassExtensionResult.AlreadyExtended,
                 await extensions.ExtendAsync(device, token, secret, date, time));
             Assert.Equal(FacultyClassExtensionResult.AlreadyExtended,

@@ -3029,12 +3029,14 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
                    classroom.id, classroom.name,
                    schedule.semester_id, semester.name, schedule.schedule_kind,
                    schedule.subject_name, schedule.schedule_date, schedule.start_time, schedule.end_time,
-                   schedule.replaces_schedule_id, schedule.substitution_verified
+                   schedule.replaces_schedule_id, schedule.substitution_verified,
+                   COALESCE(attendance.class_extension_minutes, 0)
             FROM class_schedules schedule
             INNER JOIN user_accounts teacher ON teacher.id = schedule.teacher_account_id
             INNER JOIN user_accounts original_teacher ON original_teacher.id = COALESCE(schedule.original_teacher_account_id, schedule.teacher_account_id)
             INNER JOIN classrooms classroom ON classroom.id = schedule.classroom_id
             LEFT JOIN semesters semester ON semester.id = schedule.semester_id
+            LEFT JOIN attendance_logs attendance ON attendance.class_schedule_id = schedule.id
             WHERE (@teacherId IS NULL OR schedule.teacher_account_id = @teacherId)
               AND (@teacherId IS NULL OR NOT EXISTS (
                     SELECT 1 FROM class_schedules replacement
@@ -3061,7 +3063,10 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
                 reader.GetFieldValue<TimeOnly>(12),
                 reader.GetFieldValue<TimeOnly>(13),
                 reader.IsDBNull(14) ? null : reader.GetInt64(14),
-                reader.GetBoolean(15)));
+                reader.GetBoolean(15))
+            {
+                ExtensionMinutes = reader.GetInt32(16)
+            });
         }
         return items;
     }
