@@ -22,12 +22,14 @@ internal sealed class FacultyOtpStore
     private const int MaxAttempts = 5;
     private readonly string _connectionString;
     private readonly ILogger? _logger;
+    private readonly SchoolTimeOptions? _classroomTime;
 
-    public FacultyOtpStore(IConfiguration configuration, ILogger? logger = null)
+    public FacultyOtpStore(IConfiguration configuration, ILogger? logger = null, SchoolTimeOptions? classroomTime = null)
     {
         _connectionString = configuration.GetConnectionString("SmartClassMariaDb")
             ?? throw new InvalidOperationException("Set ConnectionStrings:SmartClassMariaDb before using Faculty OTP.");
         _logger = logger;
+        _classroomTime = classroomTime;
     }
 
     public async Task<FacultyOtpReservation?> ReserveAsync(
@@ -147,6 +149,13 @@ internal sealed class FacultyOtpStore
             return null;
         }
 
+        if (!await HasCurrentRoomScheduleAsync(connection, transaction, device.Value, teacherId.Value, cancellationToken))
+        {
+            await transaction.CommitAsync(cancellationToken);
+            _logger?.LogInformation("Faculty OTP not sent: no current schedule for the teacher in the scanner's room.");
+            return null;
+        }
+
         var requestId = Guid.NewGuid();
         var code = RandomNumberGenerator.GetInt32(1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
         var codeTag = CodeTag(secret, requestId, code);
@@ -238,6 +247,8 @@ internal sealed class FacultyOtpStore
         var eligible = active && role == "Teacher" && ValidPhone(phone) &&
             CryptographicOperations.FixedTimeEquals(phoneKey, PhoneKey(secret, phone!));
         var matches = CryptographicOperations.FixedTimeEquals(codeTag, CodeTag(secret, new Guid(requestId), code));
+        if (eligible && matches)
+            eligible = await HasCurrentRoomScheduleAsync(connection, transaction, device.Value, teacherId, cancellationToken);
         await using var update = connection.CreateCommand();
         update.Transaction = transaction;
         update.CommandText = eligible && !matches
@@ -276,6 +287,38 @@ internal sealed class FacultyOtpStore
         }
         await transaction.CommitAsync(cancellationToken);
         return token;
+    }
+
+    private async Task<bool> HasCurrentRoomScheduleAsync(MySqlConnection connection, MySqlTransaction transaction,
+        long deviceId, long teacherId, CancellationToken cancellationToken)
+    {
+        if (_classroomTime is null) return true;
+
+        var now = SchoolClock.GetNow(_classroomTime);
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT s.id
+            FROM biometric_devices d
+            JOIN classrooms c ON c.id = d.classroom_id AND c.is_active = TRUE
+            JOIN class_schedules s ON s.classroom_id = c.id AND s.teacher_account_id = @teacher
+            JOIN semesters sem ON sem.id = s.semester_id AND sem.is_active = TRUE
+            JOIN teacher_semesters e ON e.semester_id = sem.id AND e.teacher_account_id = s.teacher_account_id
+            LEFT JOIN attendance_logs a ON a.class_schedule_id = s.id
+                AND a.teacher_account_id = s.teacher_account_id AND a.classroom_id = s.classroom_id
+            WHERE d.id = @device AND s.schedule_date = DATE(@now)
+              AND s.schedule_date BETWEEN sem.start_date AND sem.end_date
+              AND (COALESCE(s.original_teacher_account_id, s.teacher_account_id) = s.teacher_account_id OR s.substitution_verified = TRUE)
+              AND TIME(@now) >= s.start_time
+              AND @now < TIMESTAMPADD(MINUTE, COALESCE(a.class_extension_minutes, 0), TIMESTAMP(s.schedule_date, s.end_time))
+              AND NOT EXISTS (SELECT 1 FROM class_schedules replacement WHERE replacement.replaces_schedule_id = s.id)
+            LIMIT 1
+            FOR UPDATE;
+            """;
+        command.Parameters.Add("@device", MySqlDbType.Int64).Value = deviceId;
+        command.Parameters.Add("@teacher", MySqlDbType.Int64).Value = teacherId;
+        command.Parameters.Add("@now", MySqlDbType.DateTime).Value = now;
+        return await command.ExecuteScalarAsync(cancellationToken) is not null;
     }
 
     // Callers must authenticate the device and use this inside the same transaction as any privileged operation.

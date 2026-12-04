@@ -113,7 +113,7 @@ internal sealed class FacultyDeviceMenuProtocol(IConfiguration configuration, IO
             string content;
             if (login)
             {
-                var session = await new FacultyOtpStore(configuration)
+                var session = await new FacultyOtpStore(configuration, logger, schoolTime.Value)
                     .VerifyAndCreateSessionAsync(request.DeviceId!, request.Value!, secret, cancellationToken);
                 content = session is null ? "denied\n" : "accepted\n" + session + "\n";
             }

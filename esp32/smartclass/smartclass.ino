@@ -76,6 +76,7 @@ struct EnrollmentSensorAdapter;
 // Also print/show via Serial boot banner, LCD splash, and STATUS command.
 // Changelog:
 //
+//   1.6.74 2026-12-04  Return to Faculty SMS code entry after a rejected code.
 //   1.6.73 2026-12-04  Check for AC IR commands every two seconds.
 //   1.6.72 2026-12-03  Play a short startup chime on the buzzer after boot.
 //   1.6.71 2026-12-03  Clear queued distributed-template removals from sensors.
@@ -104,7 +105,7 @@ struct EnrollmentSensorAdapter;
 //   1.6.48 2026-11-08  Authenticate Faculty login with server SMS OTP.
 //   1.6.47 2026-11-08  Remove boot SMS sending.
 // ---------------------------------------------------------------------------
-const char* FIRMWARE_VERSION = "1.6.73";
+const char* FIRMWARE_VERSION = "1.6.74";
 
 // USB Serial Monitor MUST match this baud (115200). Boxes/diamonds = wrong baud
 // or fingerprint TX wired to GPIO1/3 (USB UART) instead of FINGERPRINT_RX/TX.
@@ -2845,13 +2846,13 @@ void menuBackspace() {
 }
 
 void denyMenuAuth(DisplayState retryState) {
-  bool faculty = (retryState == STATE_MENU_FACULTY_ID);
+  bool faculty = (retryState == STATE_MENU_FACULTY_PIN);
   Serial.println(faculty ? "Keypad: faculty auth failed." : "Keypad: admin auth failed.");
   showMenuNotice("Access denied",
                  faculty ? "Invalid code" : "Wrong PIN",
                  retryState,
                  true,
-                 faculty);
+                 false);
 }
 
 void submitAdminPin() {
@@ -3469,7 +3470,7 @@ void submitFacultyPin() {
     return;
   }
   if (result != FacultyMenu::Result::Accepted) {
-    denyMenuAuth(STATE_MENU_FACULTY_ID);
+    denyMenuAuth(STATE_MENU_FACULTY_PIN);
     return;
   }
   menuIndex = 0;

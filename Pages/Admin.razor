@@ -706,7 +706,7 @@
             </div>
             @if (scheduleRecurrence == ScheduleRecurrence.Custom)
             {
-                <div class="weekday-picker" role="group" aria-label="Weekdays">
+                <div class="weekday-picker" role="group" aria-label="Repeat on days">
                     @foreach (var day in ScheduleWeekdayChoices)
                     {
                         <label class="weekday-chip"><input type="checkbox" checked="@scheduleCustomDays.Contains(day.Day)" @onchange="e => ToggleScheduleWeekday(day.Day, e.Value is bool value && value)" /><span>@day.Label</span></label>
@@ -1371,7 +1371,9 @@
         (DayOfWeek.Tuesday, "Tue"),
         (DayOfWeek.Wednesday, "Wed"),
         (DayOfWeek.Thursday, "Thu"),
-        (DayOfWeek.Friday, "Fri")
+        (DayOfWeek.Friday, "Fri"),
+        (DayOfWeek.Saturday, "Sat"),
+        (DayOfWeek.Sunday, "Sun")
     };
     private readonly ListPageState teacherPager = new();
     private readonly ListPageState semesterPager = new();
@@ -1489,7 +1491,7 @@
             if (dates.Count == 0)
             {
                 return scheduleRecurrence == ScheduleRecurrence.Custom
-                    ? "Select at least one weekday to generate schedules through semester end."
+                    ? "Select at least one day to generate schedules through semester end."
                     : "No dates fall between the start date and the semester end.";
             }
 

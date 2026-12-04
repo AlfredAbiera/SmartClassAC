@@ -868,7 +868,7 @@ public sealed class MariaDbUserAccountRepository : IUserAccountRepository
 
         if (pattern == ScheduleRecurrence.Custom && ScheduleRecurrence.ResolveWeekdays(pattern, request.ScheduleDate, request.CustomWeekdays).Count == 0)
         {
-            return CreateSchedulesResult.Failure("Select at least one weekday for a custom repeating schedule.");
+            return CreateSchedulesResult.Failure("Select at least one day for a custom repeating schedule.");
         }
 
         await using var connection = await OpenConnectionAsync(cancellationToken);

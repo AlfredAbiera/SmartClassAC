@@ -220,7 +220,7 @@ public static class ScheduleRecurrence
         (TueThu, "Tue–Thu"),
         (MWF, "MWF"),
         (TTH, "TTH"),
-        (Custom, "Custom weekdays")
+        (Custom, "Custom days")
     };
 
     public static bool IsValid(string? pattern) =>
@@ -237,7 +237,7 @@ public static class ScheduleRecurrence
             MWF => new[] { DayOfWeek.Monday, DayOfWeek.Wednesday, DayOfWeek.Friday },
             TTH => new[] { DayOfWeek.Tuesday, DayOfWeek.Thursday },
             Custom => (customWeekdays ?? Array.Empty<DayOfWeek>())
-                .Where(day => day is >= DayOfWeek.Monday and <= DayOfWeek.Friday)
+                .Where(day => day is >= DayOfWeek.Sunday and <= DayOfWeek.Saturday)
                 .Distinct()
                 .OrderBy(day => day == DayOfWeek.Sunday ? 7 : (int)day)
                 .ToArray(),

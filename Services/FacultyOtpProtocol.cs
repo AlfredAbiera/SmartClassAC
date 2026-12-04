@@ -94,7 +94,8 @@ internal sealed class FacultyOtpProtocol(IConfiguration configuration, GsmSmsTra
                 logger.LogInformation("Faculty OTP request rejected: the scanner signature or challenge could not be verified.");
                 return null;
             }
-            var store = new FacultyOtpStore(configuration, logger);
+            var store = new FacultyOtpStore(configuration, logger,
+                configuration.GetSection("SchoolTime").Get<SchoolTimeOptions>() ?? new SchoolTimeOptions());
             string status;
             if (issuing)
             {
@@ -105,7 +106,7 @@ internal sealed class FacultyOtpProtocol(IConfiguration configuration, GsmSmsTra
                         result.TransportResult, result.ReservationUpdated);
                 else if (result.Result == FacultyOtpIssueResult.Issued)
                     logger.LogInformation("Faculty OTP SMS accepted by the modem.");
-                status = "processed";
+                status = result.Result == FacultyOtpIssueResult.Issued ? "processed" : "denied";
             }
             else
             {

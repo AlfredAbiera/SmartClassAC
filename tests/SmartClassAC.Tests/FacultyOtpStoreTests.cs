@@ -1047,12 +1047,7 @@ public sealed class FacultyOtpStoreTests
                 }).Build();
                 const string device = "1000000001";
                 Assert.True((await new EnrollmentDeviceCredentialStore(config).StoreNewAsync(device, key, master)).Succeeded);
-                var today = SchoolClock.Today(new SchoolTimeOptions()).ToString("yyyy-MM-dd");
-                await Execute(connection, $"""
-                    INSERT INTO classrooms (id, name, capacity) VALUES (1, 'Room A', 30);
-                    INSERT INTO class_schedules (teacher_account_id, classroom_id, classroom_name, subject_name, schedule_date, start_time, end_time)
-                    VALUES (1, 1, 'Room A', 'Mathematics', '{today}', '08:00:00', '09:00:00');
-                    """);
+                await SeedCurrentFacultyClassAsync(connection);
                 var otp = Assert.IsType<FacultyOtpReservation>(await store.ReserveAsync(device, "09123456789", secret));
                 Assert.True(await store.CompleteDeliveryAsync(device, otp.RequestId, true));
                 var challenges = new EnrollmentChallengeStore(config);
@@ -1081,6 +1076,7 @@ public sealed class FacultyOtpStoreTests
                 var token = lines[2];
                 Assert.Matches("^[0-9a-f]{64}$", token);
                 Assert.Null(await protocol.ExecuteAsync("faculty_menu_login", login.Request));
+                await Execute(connection, "UPDATE biometric_devices SET classroom_id = NULL WHERE id = 1;");
                 var unassigned = await Make("faculty_menu_ac", token, 0);
                 response = Assert.IsType<FacultyOtpResponse>(await protocol.ExecuteAsync("faculty_menu_ac", unassigned.Request));
                 Check(response, "faculty_menu_ac", unassigned.Challenge, unassigned.Body);
@@ -1111,7 +1107,7 @@ public sealed class FacultyOtpStoreTests
                 Assert.Null(await protocol.ExecuteAsync("faculty_menu_schedule", schedule.Request with { Index = 1 }));
                 response = Assert.IsType<FacultyOtpResponse>(await protocol.ExecuteAsync("faculty_menu_schedule", schedule.Request));
                 Check(response, "faculty_menu_schedule", schedule.Challenge, schedule.Body);
-                Assert.EndsWith("\nitem\n0\n1\nMathematics\nRoom A\n08:00\n09:00\n", response.Body);
+                Assert.EndsWith("\nitem\n0\n1\nMathematics\nRoom A\n00:00\n23:59\n", response.Body);
                 Assert.Null(await protocol.ExecuteAsync("faculty_menu_schedule", schedule.Request));
                 var end = await Make("faculty_menu_schedule", token, 1);
                 response = Assert.IsType<FacultyOtpResponse>(await protocol.ExecuteAsync("faculty_menu_schedule", end.Request));
@@ -2130,6 +2126,7 @@ public sealed class FacultyOtpStoreTests
                 app.MapFacultyDeviceMenuRoutes((context, _) => context.Request.Headers["X-Device-Api-Key"] == "test-key");
                 const string device = "1000000001";
                 Assert.True((await new EnrollmentDeviceCredentialStore(app.Configuration).StoreNewAsync(device, key, master)).Succeeded);
+                await SeedCurrentFacultyClassAsync(connection);
                 var otp = Assert.IsType<FacultyOtpReservation>(await store.ReserveAsync(device, "09123456789", secret));
                 Assert.True(await store.CompleteDeliveryAsync(device, otp.RequestId, true));
                 await app.StartAsync();
@@ -2155,7 +2152,7 @@ public sealed class FacultyOtpStoreTests
                 Assert.True(EnrollmentMessageAuthentication.VerifyTag(key, true, device, "faculty_menu_login",
                     Convert.FromHexString(login.Challenge!), Encoding.ASCII.GetBytes(signed.Body), Convert.FromHexString(signed.Tag)));
                 var token = signed.Body.Split('\n')[2];
-                await Execute(connection, "INSERT INTO classrooms (id, name, capacity, target_temperature, minimum_temperature) VALUES (1, 'Room A', 30, 25, 20); UPDATE biometric_devices SET classroom_id = 1 WHERE id = 1;");
+                await Execute(connection, "UPDATE classrooms SET target_temperature = 25, minimum_temperature = 20 WHERE id = 1;");
                 using var disabledTarget = await client.PostAsJsonAsync("api/device/faculty/menu/ac-target/challenge", new FacultyOtpChallengeRequest(device));
                 Assert.Equal(HttpStatusCode.ServiceUnavailable, disabledTarget.StatusCode);
                 app.Configuration["FacultyOtp:EnableAcTargetApi"] = "true";
@@ -2198,7 +2195,7 @@ public sealed class FacultyOtpStoreTests
                 using var scheduleResponse = await client.PostAsJsonAsync("api/device/faculty/menu/schedule", schedule);
                 Assert.Equal(HttpStatusCode.OK, scheduleResponse.StatusCode);
                 signed = (await scheduleResponse.Content.ReadFromJsonAsync<FacultyOtpResponse>())!;
-                Assert.EndsWith("\nend\n", signed.Body);
+                Assert.EndsWith("\nitem\n0\n1\nMathematics\nRoom A\n00:00\n23:59\n", signed.Body);
                 Assert.True(EnrollmentMessageAuthentication.VerifyTag(key, true, device, "faculty_menu_schedule",
                     Convert.FromHexString(schedule.Challenge!), Encoding.ASCII.GetBytes(signed.Body), Convert.FromHexString(signed.Tag)));
                 using var replay = await client.PostAsJsonAsync("api/device/faculty/menu/schedule", schedule);
@@ -2499,6 +2496,7 @@ public sealed class FacultyOtpStoreTests
     {
         await WithDatabase(async (_, connection, secret) =>
         {
+            await SeedCurrentFacultyClassAsync(connection);
             await Execute(connection, "INSERT INTO gsm_modem_settings (singleton_id, port_name, baud_rate) VALUES (1, 'COM42', 9600);");
             var master = RandomNumberGenerator.GetBytes(32);
             var key = RandomNumberGenerator.GetBytes(32);
@@ -2548,7 +2546,7 @@ public sealed class FacultyOtpStoreTests
                 CheckResponse(response, replay.Challenge, "faculty_otp_verify", serial.Code!, "denied");
                 var unknown = await MakeRequest("faculty_otp_request", "09999999999");
                 response = Assert.IsType<FacultyOtpResponse>(await protocol.ExecuteAsync("faculty_otp_request", unknown.Request));
-                CheckResponse(response, unknown.Challenge, "faculty_otp_request", "09999999999", "processed");
+                CheckResponse(response, unknown.Challenge, "faculty_otp_request", "09999999999", "denied");
             }
             finally
             {
@@ -2563,6 +2561,7 @@ public sealed class FacultyOtpStoreTests
     {
         await WithDatabase(async (_, connection, secret) =>
         {
+            await SeedCurrentFacultyClassAsync(connection);
             await Execute(connection, "INSERT INTO gsm_modem_settings (singleton_id, port_name, baud_rate) VALUES (1, 'COM42', 9600);");
             var master = RandomNumberGenerator.GetBytes(32);
             var key = RandomNumberGenerator.GetBytes(32);
@@ -2596,6 +2595,25 @@ public sealed class FacultyOtpStoreTests
                     var tag = EnrollmentMessageAuthentication.ComputeTag(key, false, "1000000001", operation, challenge, Encoding.ASCII.GetBytes(value + "\n"));
                     return new FacultyOtpRequest("1000000001", value, challengeBody.Challenge, Convert.ToHexString(tag).ToLowerInvariant());
                 }
+                await Execute(connection, """
+                    UPDATE user_accounts SET employee_number = 'EMP-000001' WHERE id = 1;
+                    INSERT INTO classrooms (id, name, capacity) VALUES (2, 'Room B', 30);
+                    UPDATE biometric_devices SET classroom_id = 2 WHERE id = 1;
+                    """);
+                foreach (var (path, purpose, value) in new[]
+                {
+                    ("request", "faculty_otp_request", "09123456789"),
+                    ("employee/request", "faculty_otp_employee_request", "000001")
+                })
+                {
+                    var wrongRoom = await MakeRequest(path, purpose, value);
+                    using var denied = await client.PostAsJsonAsync($"api/device/faculty/otp/{path}", wrongRoom);
+                    Assert.Equal(HttpStatusCode.OK, denied.StatusCode);
+                    Assert.EndsWith("\ndenied\n", (await denied.Content.ReadFromJsonAsync<FacultyOtpResponse>())!.Body);
+                }
+                Assert.Empty(serial.Messages);
+                await Execute(connection, "UPDATE biometric_devices SET classroom_id = 1 WHERE id = 1; DELETE FROM faculty_otp_phone_limits;");
+
                 var issue = await MakeRequest("request", "faculty_otp_request", "09123456789");
                 using var tampered = await client.PostAsJsonAsync("api/device/faculty/otp/request", issue with { Value = "09999999999" });
                 Assert.Equal(HttpStatusCode.Forbidden, tampered.StatusCode);
@@ -2613,7 +2631,6 @@ public sealed class FacultyOtpStoreTests
                 using var replay = await client.PostAsJsonAsync("api/device/faculty/otp/verify", verify);
                 Assert.Equal(HttpStatusCode.Forbidden, replay.StatusCode);
 
-                await Execute(connection, "UPDATE user_accounts SET employee_number='EMP-000001' WHERE id=1;");
                 var employee = await MakeRequest("employee/request", "faculty_otp_employee_request", "000001");
                 using var wrongPurpose = await client.PostAsJsonAsync("api/device/faculty/otp/verify", employee);
                 Assert.Equal(HttpStatusCode.Forbidden, wrongPurpose.StatusCode);
@@ -2627,14 +2644,19 @@ public sealed class FacultyOtpStoreTests
                     + "\nprocessed\n", employeeResponse.Body);
                 Assert.True(EnrollmentMessageAuthentication.VerifyTag(key, true, "1000000001", "faculty_otp_employee_request",
                     Convert.FromHexString(employee.Challenge!), Encoding.ASCII.GetBytes(employeeResponse.Body), Convert.FromHexString(employeeResponse.Tag)));
-                Assert.NotNull(await new FacultyOtpStore(app.Configuration).VerifyAndCreateSessionAsync("1000000001", serial.Code!, secret));
+                await Execute(connection, "UPDATE biometric_devices SET classroom_id = 2 WHERE id = 1;");
+                var moved = await MakeRequest("verify", "faculty_otp_verify", serial.Code!);
+                using var movedResult = await client.PostAsJsonAsync("api/device/faculty/otp/verify", moved);
+                Assert.Equal(HttpStatusCode.OK, movedResult.StatusCode);
+                Assert.EndsWith("\ndenied\n", (await movedResult.Content.ReadFromJsonAsync<FacultyOtpResponse>())!.Body);
+                await Execute(connection, "UPDATE biometric_devices SET classroom_id = 1 WHERE id = 1;");
                 using var employeeReplay = await client.PostAsJsonAsync("api/device/faculty/otp/employee/request", employee);
                 Assert.Equal(HttpStatusCode.Forbidden, employeeReplay.StatusCode);
                 var messageCount = serial.Messages.Count;
                 var unknown = await MakeRequest("employee/request", "faculty_otp_employee_request", "000099");
                 using var unknownResult = await client.PostAsJsonAsync("api/device/faculty/otp/employee/request", unknown);
                 Assert.Equal(HttpStatusCode.OK, unknownResult.StatusCode);
-                Assert.EndsWith("\nprocessed\n", (await unknownResult.Content.ReadFromJsonAsync<FacultyOtpResponse>())!.Body);
+                Assert.EndsWith("\ndenied\n", (await unknownResult.Content.ReadFromJsonAsync<FacultyOtpResponse>())!.Body);
                 Assert.Equal(messageCount, serial.Messages.Count);
             }
             finally
@@ -2714,6 +2736,22 @@ public sealed class FacultyOtpStoreTests
         {
             await Execute(admin, $"DROP DATABASE `{database}`;");
         }
+    }
+
+    private static Task SeedCurrentFacultyClassAsync(MySqlConnection connection)
+    {
+        var date = SchoolClock.Today(new SchoolTimeOptions());
+        return Execute(connection, FormattableString.Invariant($"""
+            INSERT INTO classrooms (id, name, capacity) VALUES (1, 'Room A', 30);
+            UPDATE biometric_devices SET classroom_id = 1 WHERE id = 1;
+            UPDATE semesters SET is_active = FALSE WHERE is_active = TRUE;
+            INSERT INTO semesters (id, name, start_date, end_date, is_active)
+                VALUES (100, 'Current Semester', '{date:yyyy-MM-dd}', '{date:yyyy-MM-dd}', TRUE);
+            INSERT INTO teacher_semesters (teacher_account_id, semester_id) VALUES (1, 100);
+            INSERT INTO class_schedules
+                (teacher_account_id, classroom_id, classroom_name, semester_id, subject_name, schedule_date, start_time, end_time)
+                VALUES (1, 1, 'Room A', 100, 'Mathematics', '{date:yyyy-MM-dd}', '00:00:00', '23:59:59');
+            """));
     }
 
     private static async Task Execute(MySqlConnection connection, string sql)

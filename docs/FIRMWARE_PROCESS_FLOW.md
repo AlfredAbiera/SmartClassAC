@@ -134,13 +134,17 @@ restrict a mapping to its scanner, but do not replicate a model.
    of the generated employee number (`000001` or `1` for `EMP-000001`), or
    the registered 11-digit `09xxxxxxxxx` mobile number, then press `#`.
    Both options request an OTP sent to the active faculty member's verified
-   registered mobile number; neither identifier alone grants access. Employee
+   registered mobile number only while their class is in progress in the
+   scanner's assigned room, including an approved extension. The server
+   checks the room and schedule again when the code is submitted. Employee
    entry supports up to 18 digits; existing nonstandard employee numbers can
    still use mobile login. The server's GSM transport, not the scanner buzzer
    or TFT receiver, sends the SMS. Both methods share the phone's request limit.
 2. Enter the six-digit OTP. The scanner verifies the authenticated server
    response before granting menu access. The server limits requests and guesses;
-   OTPs expire after five minutes and are single-use.
+   OTPs expire after five minutes and are single-use. A rejected code returns
+   to the SMS code prompt. Press `*` on the empty prompt to go back and request
+   a new code.
 3. The five-minute scanner-bound session provides today's schedule, room AC
    information and a one-time 30-minute class extension. On schedule, `*` and
    `#` navigate, `0` toggles detail, and holding `0` returns. In AC info, `*`
